@@ -232,6 +232,8 @@ body:has(> .phone) { margin: 0; max-width: none; padding: 0; }
 .phone .group { overflow: hidden; border-radius: 12px; background: var(--surface); list-style: none; }
 .phone .group > * { position: relative; }
 .phone .group > * + *::before { content: ''; position: absolute; top: 0; right: 0; left: var(--sep, 16px); border-top: 1px solid var(--border); }
+.phone .group > :is(.row, .radio-row, .choice-row, .pick-row):focus-visible,
+.phone .hist__summary:focus-visible { outline-offset: -4px; border-radius: 12px; }
 .phone .group-label { margin: 24px 0 0; padding: 0 16px 8px; font-size: .75rem; line-height: 1rem; font-weight: 500; letter-spacing: .04em; color: var(--text-2); text-transform: uppercase; }
 .phone .screen > .group-label:first-of-type, .phone .nav + * > .group-label:first-child, .phone .sheet__body > .group-label:first-child { margin-top: 12px; }
 .phone .footnote { padding: 8px 16px 0; font-size: .8125rem; line-height: 1.125rem; color: var(--text-2); }
@@ -260,7 +262,6 @@ body:has(> .phone) { margin: 0; max-width: none; padding: 0; }
 .phone .hist { --sep: 56px; }
 .phone .group:has(> .hist) { --sep: 56px; }
 .phone .hist__summary { display: flex; gap: 12px; padding: 12px 16px; cursor: pointer; list-style: none; scroll-margin-block: 8px 4rem; }
-.phone .hist__summary:focus-visible { outline-offset: -2px; }
 .phone .hist__summary::-webkit-details-marker { display: none; }
 .phone .hist__summary::after { content: '›'; align-self: center; color: var(--text-2); }
 .phone .hist details[open] .hist__summary::after { transform: rotate(90deg); }
@@ -288,18 +289,24 @@ body:has(> .phone) { margin: 0; max-width: none; padding: 0; }
 .phone .menu-scrim { background: var(--menu-scrim); opacity: 1; }
 .phone .scrim.is-open { opacity: 1; }
 .phone .scrim.is-closing, .phone .sheet.is-closing { pointer-events: none; } /* a closing sheet never swallows the next tap; an opening one does, so a double tap opens one sheet */
-.phone .sheet { position: fixed; z-index: 11; right: 0; bottom: 0; left: 0; max-width: 600px; max-height: 90dvh; margin: 0 auto; overflow: auto; overscroll-behavior: contain;
+.phone .sheet { position: fixed; z-index: 11; right: 0; bottom: 0; left: 0; max-width: 600px; max-height: 90dvh; margin: 0 auto; overflow: hidden; container-type: inline-size;
+  display: flex; flex-direction: column;
   padding-bottom: calc(env(safe-area-inset-bottom) + 16px); border-radius: 12px 12px 0 0; background: var(--bg);
   transform: translateY(100%); transition: transform .35s cubic-bezier(.2, 1, .3, 1); } /* no overshoot: nothing threw it */
 .phone .sheet.is-open { transform: none; }
 .phone .sheet.is-held { animation: hold .3s ease-out; } /* a dismiss that would lose edits: a nudge, then it stays */
 @keyframes hold { 40% { translate: 0 12px; } }
-.phone .sheet__grabber { width: 36px; height: 5px; margin: 8px auto 4px; border-radius: 3px; background: #C7C7CC; touch-action: none; }
-.phone .sheet__nav { position: sticky; top: 0; display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; min-height: 44px; padding: 0 12px; touch-action: none; } /* 12 + the button's 8 puts Cancel on the body's 20 px edge */
-.phone .sheet__title { font-size: 1.125rem; line-height: 1.5rem; font-weight: 500; letter-spacing: -.01em; text-align: center; }
+.phone .sheet__grabber { flex: none; width: 36px; height: 5px; margin: 8px auto 4px; border-radius: 3px; background: #C7C7CC; touch-action: none; }
+.phone .sheet__nav { flex: none; display: grid; grid-template-columns: minmax(max-content, 1fr) minmax(0, auto) minmax(max-content, 1fr);
+  align-items: center; min-height: 44px; padding: 0 12px; touch-action: none; } /* 12 + the button's 8 puts Cancel on the body's 20 px edge */
+.phone .sheet__title { font-size: 1.125rem; line-height: 1.5rem; font-weight: 500; letter-spacing: -.01em; text-align: center; overflow-wrap: anywhere; }
 .phone .link-btn { justify-self: start; min-height: 44px; padding: 0 8px; color: var(--accent-text); font-weight: 500; }
 .phone .link-btn--strong { justify-self: end; font-weight: 600; }
-.phone .sheet__body { padding: 8px 20px 0; }
+@container (width < 15rem) {
+  .phone .sheet__nav { grid-template-columns: repeat(2, 1fr); }
+  .phone .sheet__title { grid-column: 1 / -1; grid-row: 2; padding-bottom: 8px; }
+}
+.phone .sheet__body { overflow: auto; overscroll-behavior: contain; padding: 8px 20px 0; }
 .phone .radio-row, .phone .choice-row, .phone .pick-row { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 48px; padding: 8px 16px; text-align: left; }
 .phone .radio-row__check { display: flex; flex: none; width: 24px; color: var(--accent-text); }
 .phone .radio-row__check:empty { visibility: hidden; }
@@ -331,7 +338,8 @@ body:has(> .phone) { margin: 0; max-width: none; padding: 0; }
 .phone .text-field__input { flex: 1; min-width: 0; min-height: 44px; border: 0; outline: none; background: none; color: var(--text); }
 .phone .search-wrap { display: flex; align-items: center; gap: 8px; min-height: 44px; margin-bottom: 16px; padding: 0 12px; border-radius: 12px; background: var(--input-bg); color: var(--text-2); }
 .phone .search { flex: 1; min-width: 0; min-height: 44px; border: 0; outline: none; background: none; color: var(--text); }
-.phone :is(.row__input, .numeric__input, .inline-input, .text-field__input, .search):focus-visible { outline: 2px solid var(--text); outline-offset: 2px; border-radius: 4px; } /* borderless fields still show where focus is */
+.phone .row__input:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; border-radius: 4px; }
+.phone :is(.numeric, .inline-field, .text-field, .search-wrap):has(input:focus-visible) { outline: 2px solid var(--text); outline-offset: -2px; }
 
 /* Menu, dialog, toast, banner */
 .phone .menu { position: fixed; z-index: 12; width: 220px; padding: 4px; border-radius: 12px; background: var(--surface);

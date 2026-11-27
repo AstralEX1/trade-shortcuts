@@ -37,7 +37,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
 /* The first visit is one story. The other scenarios appear once Replay does. */
 .tabs:not(.is-open) .tab:not(:first-child) { display: none; }
 .tab-t { display: grid; min-width: 0; }
-.tab-t b { font-size: 15.5px; letter-spacing: -.01em; }
+.tab-t b { min-width: 0; font-size: 15.5px; letter-spacing: -.01em; overflow-wrap: break-word; }
 .tab-t small { font-size: 13px; color: var(--mute); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 .panel {
@@ -101,15 +101,15 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .story-actions .sl-playback__surface { display: flex; align-items: center; justify-content: center; gap: 12px; }
 .story-actions .sl-playback__icon { position: relative; left: auto; top: auto; transform: none; flex: none; }
 .story-actions .sl-playback__label { width: auto; }
+.story-actions .sl-playback:focus-visible .sl-playback__surface { outline: 2px solid currentColor; outline-offset: -4px; }
 .story-actions__slot {
   flex: 1 1 0; min-width: 0; overflow: hidden;
   transition: flex-grow .4s cubic-bezier(.22, 1, .36, 1), opacity .3s ease;
 }
-.story-actions__slot--replay { flex-grow: 0; opacity: 0; pointer-events: none; }
+.story-actions__slot--replay,
+.story-actions.is-replay .story-actions__slot--main { flex-grow: 0; opacity: 0; visibility: hidden; }
 .story-actions.is-split { gap: 14px; }
-.story-actions.is-split .story-actions__slot--replay { flex-grow: 1; opacity: 1; pointer-events: auto; }
-.story-actions.is-replay .story-actions__slot--main { flex-grow: 0; opacity: 0; pointer-events: none; }
-.story-actions.is-replay .story-actions__slot--replay { flex-grow: 1; opacity: 1; pointer-events: auto; }
+.story-actions:is(.is-split, .is-replay) .story-actions__slot--replay { flex-grow: 1; opacity: 1; visibility: visible; }
 
 /* Dim the page without moving it. The active frame and the steps stay above the veil. */
 body::before {
@@ -160,8 +160,9 @@ body[data-spotlight="phone"] .phone-col > .phone,
   #lens { image-rendering: auto !important; }
   :root { --wide: calc(100% - 24px); }
   .brand img { height: 15px; }
-  .tab { padding: 8px; min-height: 56px; }
+  .tab { flex-basis: min-content; padding: 8px; min-height: 56px; }
   .tab-n, .tab-t small { display: none; }
+  .tab-t { display: block; }
   .tab-t b { font-size: 13.5px; }
   .panel { padding: 16px 12px 24px; grid-template-columns: minmax(0, 1fr); grid-template-areas: "glasses" "phone" "exchange"; justify-items: center; }
   .glasses { width: 100%; }
