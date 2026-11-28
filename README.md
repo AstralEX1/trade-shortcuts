@@ -4,7 +4,7 @@ Trading alerts and order confirmations for [Even Realities G2](https://www.evenr
 
 Set a shortcut on your phone. The glasses show what triggered it, and the exact order, before anything is sent.
 
-**[Website demo](https://trade-shortcuts-pi.vercel.app/sandbox/#liquidation)** · [Try on your G2](docs/judge-testing.md) · [Project site](https://trade-shortcuts-pi.vercel.app/)
+**[Website demo](https://tradeshortcuts.xyz/sandbox/#liquidation)** · [Try on your G2](docs/judge-testing.md) · [Project site](https://tradeshortcuts.xyz/)
 
 ## Features
 
@@ -47,13 +47,13 @@ Lens frames are from the Even Hub Simulator. [27-second clip](assets/demo.mp4) �
 
 ## Website demo
 
-1. Open the [demo](https://trade-shortcuts-pi.vercel.app/sandbox/#liquidation) and press **Play** under the glasses, or drag the BTC chart down.
+1. Open the [demo](https://tradeshortcuts.xyz/sandbox/#liquidation) and press **Play** under the glasses, or drag the BTC chart down.
 2. When the alert appears, press **Down** to select **Close 50%**, then **Click**.
 3. The lens shows **Closed 0.025 BTC**. **Start over** resets the demo.
 
 Runs in the browser. No account and no install. The [local demo](#demo) also writes the fill into phone History.
 
-## Architecture
+## Current server architecture
 
 The phone and the glasses talk to one rule server. It polls prices and positions, then checks each shortcut.
 
@@ -102,6 +102,26 @@ A proposal opens on the glasses with **Dismiss** selected. The server checks it 
 | Double tap | Back to the list | Dismiss the alert |
 
 With voice on, choose **Speak** and say “close” or “закрой” for the position in focus. Opening a position that still needs a size or leverage is manual. [Glasses screens](docs/glasses-shortcuts.md) · [Interface notes](docs/design.md)
+
+## Target Architecture · Hybrid Lite
+
+Trade Shortcuts is an **Even Hub Plugin**. The phone runs the plugin and interprets G2/R1 input. Trade Shortcuts Cloud watches the market and evaluates the trader’s rules. Only the trader can authorize a specific proposed action in the official plugin.
+
+**Status:** design for the next Testnet build. The current exchange adapter signs on the server with one account per process. The current judge walkthrough and desktop simulator exercise paper positions. The two connection buttons below are planned.
+
+![Target architecture showing local Personal signing, the shared Demo signer and Cloud reconciliation](assets/hybrid-lite.svg)
+
+| Experience | What the trader does | Where the credential and data go |
+| --- | --- | --- |
+| **Connect Bybit Testnet** | Enter one Testnet API key and secret. Review a proposal on G2 and confirm or dismiss it. | The phone holds the secret. Cloud receives the key identifier, short-lived signatures and private account data. The phone checks the displayed terms before signing a write. |
+| **Try Demo** | Start a session without credentials. Confirm a real Testnet action on G2 and check the result in History. | Cloud signs with our Testnet key. Judges share balances and positions. Each session has its own rules, proposals and History. |
+| **Browser demo today** | Open the liquidation scenario and confirm a paper close. | The exchange and display are simulated in the browser. |
+
+For testing today, use the [browser scenario](https://tradeshortcuts.xyz/sandbox/#liquidation) or the [published judge guide](https://github.com/AstralEX1/trade-shortcuts/blob/main/docs/judge-testing.md) for local QR, simulator and invitation-only Beta. The Beta channel determines the available build.
+
+The official Hybrid Lite build will connect to Cloud automatically. Personal monitoring pauses when the phone cannot sign fresh private reads. Public prices can continue updating. History distinguishes fills, partial fills and unresolved submissions. Try Demo uses Bybit **Testnet**, a separate environment from Bybit Demo Trading.
+
+Mainnet stays blocked. A future **Hybrid Full** design can add a separate read-only credential for continuous private monitoring. Trading authority stays on the phone. [Architecture and trust boundaries](docs/hybrid-lite.md) · [Implementation plan and device checklist](docs/hybrid-lite-plan.md)
 
 ## Setup
 
@@ -162,4 +182,4 @@ Built for the Exchanges & Stocks track. [Submission brief](docs/dorahacks.md)
 
 ## License
 
-[MIT](LICENSE) · [Privacy policy](https://trade-shortcuts-pi.vercel.app/privacy.html) · [Even Hub listing](docs/store-listing.md)
+[MIT](LICENSE) · [Privacy policy](https://tradeshortcuts.xyz/privacy.html) · [Even Hub listing](docs/store-listing.md)

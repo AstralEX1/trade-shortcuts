@@ -1,4 +1,6 @@
-# Trade Shortcuts — Technical Architecture
+# Trade Shortcuts — Current server and rule engine
+
+For the planned Personal Testnet and shared Try Demo modes, use the [canonical Hybrid Lite specification](hybrid-lite.md) and [implementation plan](hybrid-lite-plan.md). The single-account, server-signed architecture below describes the existing implementation.
 
 Implementation reference for the Node server and its browser sandbox counterpart, 25 November 2026. The [rule registry](../server/src/registry.ts), [validator](../server/src/validate.ts) and [HTTP handlers](../server/src/http.ts) define the wire format. The [phone](trade-shortcuts-spec.md) builds rules and the [lens](glasses-shortcuts.md) presents their proposals.
 
