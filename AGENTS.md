@@ -8,7 +8,7 @@ The [target architecture](docs/hybrid-lite.md) is the authority for new work. Fo
 
 - Official modes are Personal Testnet (in-memory phone HMAC signer) and Try Demo (Cloud signer for one shared Bybit Testnet account). Both target only `api-testnet.bybit.com`. Keep paper trading in browser/developer fixtures.
 - Personal secrets never reach Cloud, logs, browser preferences or bridge storage. The API key identifier, private financial data and short-lived signatures may reach the restricted relay. Never provide arbitrary signing or forwarding.
-- Cloud computes rules and proposals. The plugin renders the exact terms, confirms on G2 and revalidates before a Personal write signature. Scope user records to the owner and serialize conflicting writes by real exchange account across Demo judges. Journal each write before dispatch and reconcile from exchange evidence.
+- Cloud computes rules and proposals. The plugin renders the exact terms, confirms on G2 and revalidates before a Personal write signature. Scope user records to the owner and serialize conflicting writes by real exchange account. Plan Try Demo for one judge using the existing executor. Journal each write before dispatch and reconcile from exchange evidence.
 - Pause private-dependent monitoring when the signer or fresh data is unavailable. Treat physical confirmation, secure storage and background behavior as installed-device gates. Keep Mainnet blocked.
 
 ## Run the demo

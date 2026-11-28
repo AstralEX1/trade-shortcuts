@@ -114,7 +114,7 @@ Trade Shortcuts is an **Even Hub Plugin**. The phone runs the plugin and interpr
 | Experience | What the trader does | Where the credential and data go |
 | --- | --- | --- |
 | **Connect Bybit Testnet** | Enter one Testnet API key and secret. Review a proposal on G2 and confirm or dismiss it. | The phone holds the secret. Cloud receives the key identifier, short-lived signatures and private account data. The phone checks the displayed terms before signing a write. |
-| **Try Demo** | Start a session without credentials. Confirm a real Testnet action on G2 and check the result in History. | Cloud signs with our Testnet key. Judges share balances and positions. Each session has its own rules, proposals and History. |
+| **Try Demo** | Start a session without credentials. Confirm a real Testnet action on G2 and check the result in History. | Cloud signs with our Testnet key. The pilot assumes one judge using our Testnet balance and positions. Each session has its own rules, proposals and History. |
 | **Browser demo today** | Open the liquidation scenario and confirm a paper close. | The exchange and display are simulated in the browser. |
 
 For testing today, use the [browser scenario](https://tradeshortcuts.xyz/sandbox/#liquidation) or the [published judge guide](https://github.com/AstralEX1/trade-shortcuts/blob/main/docs/judge-testing.md) for local QR, simulator and invitation-only Beta. The Beta channel determines the available build.
