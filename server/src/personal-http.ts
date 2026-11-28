@@ -1,7 +1,7 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { createServer } from 'node:http'
 import {
-  PERSONAL_FRESH_MS, PERSONAL_KEY_ID, PERSONAL_PREFIX, PERSONAL_REVIEW_MS, PERSONAL_SYMBOL, PERSONAL_WINDOW_MS,
+  PERSONAL_FRESH_MS, PERSONAL_KEY_ID, PERSONAL_ORDER_REF, PERSONAL_PREFIX, PERSONAL_REVIEW_MS, PERSONAL_SYMBOL, PERSONAL_WINDOW_MS,
   encodeOperation, personalClose, samePersonalPosition,
   type PersonalEnvelope, type PersonalOperation, type PersonalReceipt, type PersonalReview, type PersonalSnapshot,
 } from '../../shared/personal-wire.ts'
@@ -15,7 +15,7 @@ import type { Execution, Proposal } from './types.ts'
 type Body = Record<string, unknown>
 type Ticket = {
   id: string; owner: string; keyDigest: string; at: number; operations: PersonalOperation[]
-  purpose: 'connect' | 'review' | 'validate' | 'reconcile'; proposalId?: string; used?: boolean
+  purpose: 'connect' | 'review' | 'validate' | 'reconcile' | 'recover'; proposalId?: string; used?: boolean
 }
 const sha = (s: string) => createHash('sha256').update(s).digest('hex')
 const isToken = /^[A-Za-z0-9_-]{43}$/
@@ -30,6 +30,13 @@ const fields = (body: Body, ...names: string[]) => {
 }
 const positionOps = [{ kind: 'accountInfo' }, { kind: 'positions', symbol: PERSONAL_SYMBOL }] as const
 const terminal = (e: Execution) => e.terminal === true || e.status === 'FILLED' || e.status === 'REJECTED'
+const reconcilable = (e: Execution) =>
+  !terminal(e) && (e.status === 'ACKNOWLEDGED' || e.status === 'PARTIALLY_FILLED' || e.status === 'UNKNOWN')
+
+function reconciliationOps(orderLinkId: string): PersonalOperation[] {
+  const ref = { symbol: PERSONAL_SYMBOL, orderLinkId } as const
+  return [{ kind: 'orderByRef', ...ref }, { kind: 'orderHistory', ...ref }]
+}
 
 export function createPersonalServer(o: {
   store: ReturnType<typeof createStore>; uid: string; clock?: () => number
@@ -89,15 +96,17 @@ export function createPersonalServer(o: {
     }
   }
 
-  function authorizeEnvelope(raw: unknown, operation: PersonalOperation, keyDigest: string, minAt: number) {
+  function authorizeEnvelope(raw: unknown, operation: PersonalOperation, keyDigest: string, minAt?: number) {
     if (!isBody(raw)) throw bad()
     fields(raw, 'apiKey', 'timestamp', 'recvWindow', 'payload', 'signature')
     if (typeof raw.apiKey !== 'string' || !PERSONAL_KEY_ID.test(raw.apiKey) || sha(raw.apiKey) !== keyDigest ||
       raw.recvWindow !== PERSONAL_WINDOW_MS || typeof raw.signature !== 'string' || !/^[0-9a-f]{64}$/.test(raw.signature) ||
       raw.payload !== encodeOperation(operation).payload || !Number.isSafeInteger(raw.timestamp)) throw bad()
     const env = raw as PersonalEnvelope
-    const now = clock()
-    if (env.timestamp < minAt || env.timestamp <= now - PERSONAL_WINDOW_MS || env.timestamp > now + 500) throw changed()
+    if (minAt !== undefined) {
+      const now = clock()
+      if (env.timestamp < minAt || env.timestamp <= now - PERSONAL_WINDOW_MS || env.timestamp > now + 500) throw changed()
+    }
     return env
   }
   const consume = (envs: PersonalEnvelope[]) => journal.consume(
@@ -159,17 +168,19 @@ export function createPersonalServer(o: {
     t.used = true
     const at = clock()
     try {
-      if (t.purpose === 'reconcile') {
-        const p = requireProposal(t.owner, t.proposalId)
+      if (t.purpose === 'reconcile' || t.purpose === 'recover') {
+        const recovering = t.purpose === 'recover'
+        const p = t.proposalId ? store.proposal(t.proposalId) : null
+        if (!p || (recovering ? journal.ownerActive(p.shortcutId) : p.shortcutId !== t.owner)) throw missing()
         const results = await Promise.allSettled(t.operations.map((op, i) => exchange(op, envs[i])))
         if (journal.session(tokenDigest)?.keyDigest !== t.keyDigest) throw missing()
         let e = store.executionByProposal(p.id)
         if (!e) throw missing()
-        if (!terminal(e) && (e.status === 'ACKNOWLEDGED' || e.status === 'PARTIALLY_FILLED' || e.status === 'UNKNOWN')) {
+        if (reconcilable(e)) {
           const found = bestPersonalOrderEvidence(e, results.flatMap(result => result.status === 'fulfilled' ? [result.value] : []))
           if (found) e = save(e, found)
         }
-        return { receipt: receipt(p, e) }
+        return recovering ? { recovered: terminal(e) } : { receipt: receipt(p, e) }
       }
       const connect = t.purpose === 'connect'
       if (connect) {
@@ -211,12 +222,19 @@ export function createPersonalServer(o: {
   async function submit(p: Proposal, keyDigest: string, raw: unknown) {
     const e = store.executionByProposal(p.id)
     if (!e) throw changed()
-    if (e.status !== 'VALIDATING') return { receipt: receipt(p, e) }
+    const terms = e.terms
+    if (terms.type !== 'order' || !terms.reduceOnly || terms.symbol !== PERSONAL_SYMBOL || terms.positionIdx !== 0) throw changed()
+    const operation = { kind: 'reduceOnlyMarketClose', symbol: terms.symbol, side: terms.side, qty: terms.qty,
+      positionIdx: terms.positionIdx, orderLinkId: terms.orderLinkId } as const
+    if (e.status !== 'VALIDATING') {
+      authorizeEnvelope(raw, operation, keyDigest)
+      return { receipt: receipt(p, e) }
+    }
     const check = fresh.get(p.id)
     const review = reviews.get(p.id)
-    if (!check || !review || check.keyDigest !== keyDigest || check.at + PERSONAL_FRESH_MS <= clock() ||
-      review.expiresAt <= clock()) throw changed()
-    const operation = personalClose(review)
+    if (!check || !review || check.keyDigest !== keyDigest) throw changed()
+    const deadline = Math.min(check.at + PERSONAL_FRESH_MS, review.expiresAt)
+    if (deadline <= clock()) throw changed()
     const env = authorizeEnvelope(raw, operation, keyDigest, check.at)
     const submitting = store.transaction(() => {
       if (!consume([env])) throw changed()
@@ -225,7 +243,7 @@ export function createPersonalServer(o: {
     fresh.delete(p.id)
     let result: Execution
     try {
-      const ack = await exchange(operation, env)
+      const ack = await exchange(operation, env, deadline)
       if (!isBody(ack) || ack.orderLinkId !== review.orderLinkId || !validOrderId(ack.orderId)) throw new Error()
       result = save(submitting, { status: 'ACKNOWLEDGED', orderId: ack.orderId })
     } catch (error) {
@@ -313,11 +331,19 @@ export function createPersonalServer(o: {
         fields(body, 'proposalId')
         const p = requireProposal(owner, body.proposalId)
         const e = store.executionByProposal(p.id)
-        if (!e || p.terms.type !== 'order' || terminal(e) ||
-          (e.status !== 'ACKNOWLEDGED' && e.status !== 'PARTIALLY_FILLED' && e.status !== 'UNKNOWN')) throw changed()
-        const ref = { symbol: PERSONAL_SYMBOL, orderLinkId: p.terms.orderLinkId } as const
-        return issue({ owner, keyDigest, operations: [{ kind: 'orderByRef', ...ref }, { kind: 'orderHistory', ...ref }],
-          purpose: 'reconcile', proposalId: p.id })
+        if (!e || p.terms.type !== 'order' || !reconcilable(e)) throw changed()
+        return issue({ owner, keyDigest, operations: reconciliationOps(p.terms.orderLinkId), purpose: 'reconcile', proposalId: p.id })
+      }
+      case 'POST recover-ticket': {
+        fields(body, 'orderLinkId')
+        const ref = body.orderLinkId
+        if (typeof ref !== 'string' || !PERSONAL_ORDER_REF.test(ref)) throw bad()
+        // The verified UID is shared across this pilot database. Recover an orphan only with its exact
+        // high-entropy reference. No execution or prior owner's History is returned to the new session.
+        const e = store.openExecutions().find(e => reconcilable(e) && e.terms.type === 'order' && e.terms.orderLinkId === ref)
+        const p = e && store.proposal(e.proposalId)
+        if (!p || journal.ownerActive(p.shortcutId)) throw missing()
+        return issue({ owner, keyDigest, operations: reconciliationOps(ref), purpose: 'recover', proposalId: p.id })
       }
       default: throw missing()
     }

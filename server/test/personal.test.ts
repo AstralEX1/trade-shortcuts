@@ -29,8 +29,10 @@ test('Personal HTTP relay isolates owners and journals a single uncertain write,
   let reads = 0
   let ref = ''
   let orderObserved = false
+  let lastWriteDeadline: number | undefined
   let livePosition = { ...position }
   let pageCursor = ''
+  let recovery = false
   let mode = 'normal'
   let store = createStore(path, () => now)
   const requests: PersonalRequest[] = []
@@ -57,12 +59,13 @@ test('Personal HTTP relay isolates owners and journals a single uncertain write,
         assert.deepEqual(body, { category: 'linear', symbol: 'BTCUSDT', side: 'Sell', orderType: 'Market', qty: '0.004',
           positionIdx: 0, reduceOnly: true, orderLinkId: ref, slippageToleranceType: 'Percent', slippageTolerance: '0.50' })
         assert.ok(store.openExecutions().some(e => e.status === 'SUBMITTING'))
+        lastWriteDeadline = request.expiresAt
         throw new Error(syntheticSecret)
       }
       case '/v5/order/realtime': return Response.json(result({ category: 'linear', list: [], nextPageCursor: '' }))
       case '/v5/order/history': return Response.json(result({ category: 'linear', list: orderObserved ? [{
         orderLinkId: ref, orderId: 'order-one', symbol: 'BTCUSDT', side: 'Sell', positionIdx: 0,
-        qty: '0.004', orderType: 'Market', reduceOnly: true, orderStatus: 'Cancelled', cumExecQty: '0.002', avgPrice: '49800',
+        qty: '0.004', orderType: 'Market', reduceOnly: true, orderStatus: recovery ? 'Filled' : 'Cancelled', cumExecQty: recovery ? '0.004' : '0.002', avgPrice: '49800',
       }] : [], nextPageCursor: '' }))
       default: assert.fail('Unexpected relay endpoint')
     }
@@ -97,9 +100,9 @@ test('Personal HTTP relay isolates owners and journals a single uncertain write,
   const signedAccount = () => sign({ kind: 'accountInfo' })
   const { token } = await call('session', {})
   const { token: stranger } = await call('session', {})
-  const connect = async (expected = 200) => {
-    const { ticket } = await call('connect-ticket', { apiKey }, token)
-    return call('read', { ticket, envelopes: [sign({ kind: 'keyInfo' }), signedAccount(), signedPosition()] }, token, expected)
+  const connect = async (expected = 200, ownerToken = token) => {
+    const { ticket } = await call('connect-ticket', { apiKey }, ownerToken)
+    return call('read', { ticket, envelopes: [sign({ kind: 'keyInfo' }), signedAccount(), signedPosition()] }, ownerToken, expected)
   }
   mode = 'wallet'
   const beforeRejectedConnection = reads
@@ -152,7 +155,10 @@ test('Personal HTTP relay isolates owners and journals a single uncertain write,
   assert.equal(writes, 0)
   const submitted = await call('submit', { proposalId: review.id, envelope }, token)
   assert.equal(submitted.receipt.status, 'UNKNOWN')
+  assert.equal(lastWriteDeadline, envelope.timestamp + 3000)
   assert.equal((await call('submit', { proposalId: review.id, envelope }, token)).receipt.id, submitted.receipt.id)
+  // A retry may recover an execution, but its submitted bytes still have to match the reserved close.
+  await call('submit', { proposalId: review.id, envelope: { ...envelope, payload: envelope.payload.replace('"qty":"0.004"', '"qty":"0.005"') } }, token, 400)
   assert.equal(writes, 1)
   assert.deepEqual((await call('history', undefined, stranger, 404)).history, undefined)
   assert.equal((await call('history', undefined, token)).history[0].status, 'UNKNOWN')
@@ -180,6 +186,38 @@ test('Personal HTTP relay isolates owners and journals a single uncertain write,
   assert.equal(writes, 1)
   assert.ok(!JSON.stringify(store.openExecutions()).includes(syntheticSecret))
   assert.ok(requests.every(req => req.url.hostname === 'api-testnet.bybit.com'))
+
+  recovery = true
+  orderObserved = false
+  review = await startReview()
+  ref = review.orderLinkId
+  now = review.expiresAt - 100
+  reservation = await call('reserve', { proposalId: review.id }, token)
+  const { evidence } = await call('read', { ticket: reservation.ticket, envelopes: [signedAccount(), signedPosition()] }, token)
+  const waiting = sign({ kind: 'reduceOnlyMarketClose', symbol: 'BTCUSDT', side: 'Sell', qty: '0.004', positionIdx: 0, orderLinkId: ref })
+  const expectedDeadline = Math.min(review.expiresAt, evidence.observedAt + 5000, waiting.timestamp + 3000)
+  assert.equal((await call('submit', { proposalId: review.id, envelope: waiting }, token)).receipt.status, 'UNKNOWN')
+  assert.equal(lastWriteDeadline, expectedDeadline)
+  assert.equal(writes, 2)
+  now += 2 * 60 * 60_000 + 1
+  await call('history', undefined, token, 404)
+  const { token: recoveredOwner } = await call('session', {})
+  await connect(200, recoveredOwner)
+  assert.deepEqual((await call('history', undefined, recoveredOwner)).history, [])
+  await call('recover-ticket', { orderLinkId: 'hl-' + 'b'.repeat(32) }, recoveredOwner, 404)
+  const recover = async () => {
+    const { ticket } = await call('recover-ticket', { orderLinkId: ref }, recoveredOwner)
+    return call('read', { ticket, envelopes: [sign({ kind: 'orderByRef', symbol: 'BTCUSDT', orderLinkId: ref }),
+      sign({ kind: 'orderHistory', symbol: 'BTCUSDT', orderLinkId: ref })] }, recoveredOwner)
+  }
+  assert.deepEqual(await recover(), { recovered: false })
+  orderObserved = true
+  assert.deepEqual(await recover(), { recovered: true })
+  assert.deepEqual((await call('history', undefined, recoveredOwner)).history, [])
+  assert.equal(writes, 2)
+  const { ticket: newReviewTicket } = await call('review-ticket', {}, recoveredOwner)
+  const next = await call('read', { ticket: newReviewTicket, envelopes: [signedAccount(), signedPosition()] }, recoveredOwner)
+  assert.notEqual(next.review.id, review.id)
 })
 
 test('fixed Bybit adapter never follows redirects and propagates no response text on failure', async () => {
@@ -212,4 +250,17 @@ test('reconciliation keeps the strongest order evidence across realtime and hist
   }
   assert.equal(bestPersonalOrderEvidence(execution, [page('PartiallyFilled', '0.002'), page('Cancelled', '0.002')])?.terminal, true)
   assert.equal(bestPersonalOrderEvidence({ ...execution, filledQty: 0.002 }, [page('Cancelled', '0.001')]), undefined)
+})
+
+test('a TLS connection that becomes ready at the dispatch deadline sends zero bytes', async () => {
+  const { endPersonalRequest } = await import('../src/personal-bybit.ts')
+  let bytes = 0
+  let closed = 0
+  const socket = { end: (body?: string) => { bytes += body?.length ?? 0 }, destroy: () => { closed++ } }
+  const signal = new AbortController()
+  endPersonalRequest(socket, 'signed order', 100, signal.signal, () => 100)
+  assert.equal(bytes, 0)
+  assert.equal(closed, 1)
+  endPersonalRequest(socket, 'signed order', 100, signal.signal, () => 99)
+  assert.equal(bytes, 'signed order'.length)
 })

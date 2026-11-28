@@ -57,6 +57,7 @@ export const PERSONAL_REVIEW_MS = 30_000
 export const PERSONAL_FRESH_MS = 5000
 export const PERSONAL_PREFIX = '/api/v1/personal/'
 export const PERSONAL_KEY_ID = /^[A-Za-z0-9_-]{8,128}$/
+export const PERSONAL_ORDER_REF = /^hl-[a-f0-9]{32}$/
 
 export type PersonalPosition = {
   symbol: typeof PERSONAL_SYMBOL; side: PersonalSide; positionIdx: 0; epoch: string; qty: string

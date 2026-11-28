@@ -388,6 +388,9 @@ export function createStore(path: string, clock: () => number = Date.now) {
           const row = get('SELECT owner, key_digest FROM personal_sessions WHERE digest = ? AND expires_at > ?', digest, clock())
           return row ? { owner: String(row.owner), keyDigest: row.key_digest === null ? null : String(row.key_digest) } : null
         },
+        ownerActive(owner: string) {
+          return !!get('SELECT 1 FROM personal_sessions WHERE owner = ? AND expires_at > ?', owner, clock())
+        },
         bind(owner: string, keyDigest: string) {
           return store.transaction(() => {
             if (get('SELECT 1 FROM personal_sessions WHERE owner != ? AND expires_at > ? AND key_digest IS NOT NULL', owner, clock())) return false

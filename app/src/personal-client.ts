@@ -1,5 +1,5 @@
 import {
-  PERSONAL_FRESH_MS, PERSONAL_KEY_ID, PERSONAL_PREFIX, PERSONAL_REVIEW_MS, PERSONAL_SYMBOL, PERSONAL_WINDOW_MS,
+  PERSONAL_FRESH_MS, PERSONAL_KEY_ID, PERSONAL_ORDER_REF, PERSONAL_PREFIX, PERSONAL_REVIEW_MS, PERSONAL_SYMBOL, PERSONAL_WINDOW_MS,
   personalClose, samePersonalPosition, validPersonalPosition,
   type PersonalOperation, type PersonalReceipt, type PersonalReview, type PersonalSnapshot, type PersonalTicket,
 } from '../../shared/personal-wire.ts'
@@ -84,7 +84,7 @@ export function createPersonalClient(o: {
 
   async function reconcile(c: Connection, row: PersonalReceipt, mark: number) {
     if (!foreground(mark) || !['ACKNOWLEDGED', 'PARTIALLY_FILLED', 'UNKNOWN'].includes(row.status) ||
-      row.terminal || !/^hl-[a-f0-9]{32}$/.test(row.orderLinkId)) return
+      row.terminal || !PERSONAL_ORDER_REF.test(row.orderLinkId)) return
     const ticket = await challenge<PersonalTicket>('reconcile-ticket', c.token, { proposalId: row.proposalId })
     if (!foreground(mark)) return
     const ref = { symbol: PERSONAL_SYMBOL, orderLinkId: row.orderLinkId } as const
@@ -132,7 +132,7 @@ export function createPersonalClient(o: {
         if (!foreground(mark)) return
         const { review } = await read<{ review: PersonalReview }>(c, slot, positionOps)
         if (!foreground(mark) || review.snapshot.account !== state.snapshot?.account || !fresh(review.snapshot) ||
-          !validPersonalPosition(review.snapshot.position) || !/^[a-f0-9-]{36}$/.test(review.id) || !/^hl-[a-f0-9]{32}$/.test(review.orderLinkId) ||
+          !validPersonalPosition(review.snapshot.position) || !/^[a-f0-9-]{36}$/.test(review.id) || !PERSONAL_ORDER_REF.test(review.orderLinkId) ||
           !Number.isSafeInteger(review.expiresAt) || review.expiresAt <= serverNow() ||
           review.expiresAt - serverNow() > PERSONAL_REVIEW_MS + 500) throw new Error()
         const snapshot = Object.freeze({ ...review.snapshot, position: Object.freeze({ ...review.snapshot.position }) })
@@ -200,6 +200,23 @@ export function createPersonalClient(o: {
         await refreshHistory(c)
       } catch { /* The previous receipt remains visible with its last verified status. */ }
       finally { inFlight = false; o.changed() }
+    },
+    async recover(orderLinkId: string) {
+      const c = connection
+      if (!c || !o.foreground() || !PERSONAL_ORDER_REF.test(orderLinkId) || !attempt()) return
+      const mark = ++generation
+      update({ review: null, lastProposalId: '' })
+      try {
+        const ticket = await challenge<PersonalTicket>('recover-ticket', c.token, { orderLinkId })
+        if (!foreground(mark)) return
+        const ref = { symbol: PERSONAL_SYMBOL, orderLinkId } as const
+        const { recovered } = await read<{ recovered: boolean }>(c, ticket, [{ kind: 'orderByRef', ...ref }, { kind: 'orderHistory', ...ref }])
+        update({ message: recovered ? 'Previous close reconciled from Bybit' : 'Previous close remains unresolved on Bybit' })
+      } catch {
+        update({ message: 'Could not reconcile that order reference' })
+      } finally {
+        done()
+      }
     },
     async disconnect() {
       generation++

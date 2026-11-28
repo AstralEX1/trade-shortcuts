@@ -1,7 +1,7 @@
 import { h } from './phone/ui.ts'
 import { type createPersonalClient } from './personal-client.ts'
 import { importPersonalKey, signPersonal } from './personal-signer.ts'
-import type { PersonalReceipt } from '../../shared/personal-wire.ts'
+import { PERSONAL_ORDER_REF, type PersonalReceipt } from '../../shared/personal-wire.ts'
 
 export function personalStatus(r: PersonalReceipt): string {
   switch (r.status) {
@@ -48,6 +48,12 @@ export function mountPersonalPhone(root: HTMLElement, client: ReturnType<typeof 
   const disconnect = h('button', { class: 'row--btn', type: 'button' }, 'Disconnect')
   const actions = h('div', { class: 'group', hidden: true }, h('div', { class: 'row' }, review, disconnect))
   const history = h('div', { id: 'personal-history', class: 'group' })
+  const recoveryRef = h('input', { class: 'row__input', autocomplete: 'off', autocapitalize: 'none', spellcheck: 'false', maxlength: 35 })
+  const recover = h('button', { class: 'row--btn', type: 'submit' }, 'Check order on Bybit')
+  const recoveryForm = h('form', { class: 'group' }, h('label', { class: 'row row--field' }, h('span', {}, 'Order reference'), recoveryRef),
+    h('div', { class: 'row' }, recover))
+  const recovery = h('details', { class: 'server-box', hidden: true }, h('summary', { class: 'row row--summary' }, 'Recover a previous close'),
+    recoveryForm, h('p', { class: 'footnote' }, 'Enter the order reference after the previous phone session ends. This checks Bybit for a final outcome.'))
   const refresh = h('button', { class: 'row--btn', type: 'button', disabled: true }, 'Refresh History')
   const glasses = h('span', { id: 'glasses', class: 'row__value' }, 'Looking for glasses…')
   const clock = h('p', { class: 'footnote' })
@@ -57,7 +63,8 @@ export function mountPersonalPhone(root: HTMLElement, client: ReturnType<typeof 
     h('div', { class: 'group' }, h('div', { class: 'row' }, h('span', {}, 'Glasses'), glasses)),
     form, account, actions, message, clock,
     h('h2', { class: 'group-label' }, 'History'), history, h('div', { class: 'row' }, refresh),
-    h('p', { class: 'footnote' }, 'Keep this session open to recover an uncertain order. Closing it or disconnecting ends access to its History.'),
+    recovery,
+    h('p', { class: 'footnote' }, 'History belongs to this two-hour phone session. Save the order reference if an outcome is uncertain.'),
     h('h2', { class: 'group-label' }, 'Lens now'),
     h('div', { class: 'lens' }, h('span', { id: 'preview-icon', class: 'lens__icon' }), h('pre', { id: 'preview', class: 'lens__text' })),
   ))
@@ -72,6 +79,9 @@ export function mountPersonalPhone(root: HTMLElement, client: ReturnType<typeof 
     review.disabled = busy || !glassesReady()
     disconnect.disabled = busy || rows.some(r => !r.terminal)
     refresh.disabled = !snapshot || busy
+    recovery.hidden = !snapshot
+    recover.disabled = busy
+    recoveryRef.disabled = busy
     message.textContent = text
     account.textContent = snapshot ? [
       'Testnet ' + snapshot.account, snapshot.position ? `${snapshot.position.symbol} ${snapshot.position.side === 'Buy' ? 'long' : 'short'} · ${snapshot.position.qty} BTC` : 'No open BTCUSDT position',
@@ -100,6 +110,13 @@ export function mountPersonalPhone(root: HTMLElement, client: ReturnType<typeof 
   review.addEventListener('click', () => void client.requestReview())
   disconnect.addEventListener('click', () => void client.disconnect())
   refresh.addEventListener('click', () => void client.checkHistory())
+  recoveryForm.addEventListener('submit', event => {
+    event.preventDefault()
+    const ref = recoveryRef.value.trim()
+    if (!PERSONAL_ORDER_REF.test(ref)) return
+    recoveryForm.reset()
+    void client.recover(ref)
+  })
   render()
   return render
 }

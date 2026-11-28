@@ -17,6 +17,14 @@ for (const [prefix, bits] of [
 
 export type PersonalRequest = { url: URL; method: 'GET' | 'POST'; body?: string; headers: Record<string, string>; expiresAt?: number }
 
+export function endPersonalRequest(
+  req: { end(body?: string): unknown; destroy(error: Error): unknown },
+  body: string | undefined, expiresAt: number | undefined, signal: AbortSignal, now = Date.now,
+) {
+  if (signal.aborted || (expiresAt !== undefined && now() >= expiresAt)) req.destroy(new Error(UNAVAILABLE))
+  else req.end(body)
+}
+
 async function transmitBybit(o: PersonalRequest): Promise<Response> {
   const remaining = o.expiresAt === undefined ? 4000 : o.expiresAt - Date.now()
   if (remaining <= 0) throw new Error(UNAVAILABLE)
@@ -27,7 +35,7 @@ async function transmitBybit(o: PersonalRequest): Promise<Response> {
     lookup(o.url.hostname, { family: 4 }),
     new Promise<never>((_, reject) => signal.addEventListener('abort', () => reject(new Error(UNAVAILABLE)), { once: true })),
   ])
-  if (nonPublic.check(answer.address)) throw new Error(UNAVAILABLE)
+  if (signal.aborted || (o.expiresAt !== undefined && Date.now() >= o.expiresAt) || nonPublic.check(answer.address)) throw new Error(UNAVAILABLE)
   return new Promise((resolve, reject) => {
     const req = request(o.url, {
       method: o.method, headers: o.headers, family: 4, agent: false, signal,
@@ -41,10 +49,17 @@ async function transmitBybit(o: PersonalRequest): Promise<Response> {
         else chunks.push(chunk)
       })
       res.on('error', reject)
-      res.on('end', () => resolve(new Response(Buffer.concat(chunks).toString('utf8'), { status: res.statusCode })))
+      res.on('end', () => {
+        const status = res.statusCode ?? 502
+        const body = status === 204 || status === 205 || status === 304 ? null : Buffer.concat(chunks).toString('utf8')
+        if (status < 200 || status > 599) reject(new Error(UNAVAILABLE))
+        else resolve(new Response(body, { status }))
+      })
     })
     req.on('error', reject)
-    req.end(o.body)
+    req.on('socket', socket => {
+      socket.once('secureConnect', () => endPersonalRequest(req, o.body, o.expiresAt, signal))
+    })
   })
 }
 
@@ -58,7 +73,7 @@ export class PersonalBybitError extends Error {
 
 export function createPersonalBybit(transmit: (request: PersonalRequest) => Promise<Response> = transmitBybit) {
   let blockedUntil = 0
-  return async (op: PersonalOperation, env?: PersonalEnvelope): Promise<unknown> => {
+  return async (op: PersonalOperation, env?: PersonalEnvelope, deadline = Infinity): Promise<unknown> => {
     if (op.kind !== 'instruments' && !env) throw new Error(UNAVAILABLE)
     if (Date.now() < blockedUntil) throw new Error(UNAVAILABLE)
     const { path, method, payload } = encodeOperation(op)
@@ -75,7 +90,7 @@ export function createPersonalBybit(transmit: (request: PersonalRequest) => Prom
       const res = await transmit({
         url: new URL(path + (method === 'GET' && bytes ? '?' + bytes : ''), ORIGIN),
         method, headers, ...(method === 'POST' && { body: bytes }),
-        ...(env && { expiresAt: env.timestamp + env.recvWindow }),
+        ...(env && { expiresAt: Math.min(deadline, env.timestamp + env.recvWindow) }),
       })
       if (res.status === 403) blockedUntil = Date.now() + 10 * 60_000
       else if (res.status === 429) blockedUntil = Date.now() + 10_000

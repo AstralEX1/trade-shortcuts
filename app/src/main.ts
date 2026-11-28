@@ -21,7 +21,7 @@ import { png, svg, chartPng, titlePng, type IconName } from './icons.ts'
 import { coin } from '../../server/src/format.ts'
 import { startPhonePage } from './phone/index.ts'
 import { enableGlassesTest } from './phone/settings.ts'
-import { LIFECYCLE, createDedupe, exitStep, type Exit } from './lifecycle.ts'
+import { LIFECYCLE, createDedupe, exitStep, personalHostStep, type Exit } from './lifecycle.ts'
 import { WearTracker } from './wear.ts'
 import { createPersonalClient, personalRequest } from './personal-client.ts'
 import { mountPersonalDirectPhone, mountPersonalPhone, personalStatus } from './personal-phone.ts'
@@ -232,7 +232,7 @@ let personalWindowVisible = true
 let updatePersonalPhone = () => {}
 const personal = personalMode ? createPersonalClient({
   request: personalRequest(api.DEFAULT_SERVER),
-  foreground: () => personalHostVisible && personalWindowVisible && !document.hidden && !quit,
+  foreground: () => personalHostVisible && exiting === 'none' && personalWindowVisible && !document.hidden && !quit,
   changed: () => { updatePersonalPhone(); void draw() },
 }) : null
 const current = () => {
@@ -377,7 +377,7 @@ async function draw() {
   $('preview').textContent = previewText(now)
   const icon = $('preview-icon')
   if (icon.dataset.icon !== now.icon) { icon.dataset.icon = now.icon; icon.innerHTML = now.icon ? svg(now.icon) : '' }
-  if (!bridge || !page || quit) return // page is set once the start-up page exists
+  if (!bridge || !page || quit || (personal && (!personalHostVisible || exiting !== 'none' || document.hidden))) return
   if (drawing) { redraw = true; return } // one pass at a time, so an older pass never overwrites a newer one
   drawing = true
   try {
@@ -689,16 +689,17 @@ async function onPersonalEvent(event: HubEvent) {
   const life = [...LIFECYCLE, OsEventTypeList.ABNORMAL_EXIT_EVENT].find(is)
   if (life !== undefined) {
     if (repeated(life, Date.now())) return
-    const { next, act } = exitStep(exiting, life)
-    exiting = next
-    personalHostVisible = life === OsEventTypeList.FOREGROUND_ENTER_EVENT || act === 'show'
-    quit = act === 'quit' || (quit && !personalHostVisible)
+    const step = personalHostStep(exiting, life)
+    exiting = step.next
+    personalHostVisible = step.foreground
+    quit = step.quit || (quit && !personalHostVisible)
+    if (personalHostVisible) page = '-'
     personal.invalidate()
-    if (act === 'ignore') return
-    if (personalHostVisible) { page = '-'; await draw() }
+    updatePersonalPhone()
+    if (personalHostVisible) await draw()
     return
   }
-  if (!personalHostVisible || !personalWindowVisible || document.hidden || quit || !wear.inUse) return
+  if (!personalHostVisible || exiting !== 'none' || !personalWindowVisible || document.hidden || quit || !wear.inUse) return
   const sc = current()
   if (!page || page !== pageKey(sc) || drawing || personal.state.busy || Date.now() - pageSince < CARD_SETTLE_MS) return
   const card = personal.state.review
@@ -708,8 +709,13 @@ async function onPersonalEvent(event: HubEvent) {
     exiting = 'asked'
     personalHostVisible = false
     personal.invalidate()
+    updatePersonalPhone()
     const asked = await call(() => bridge!.shutDownPageContainer(1)).catch(() => false)
-    if (!asked && exiting === 'asked') { exiting = 'none'; personalHostVisible = true }
+    if (!asked && exiting === 'asked') {
+      exiting = 'none'
+      personalHostVisible = true
+      updatePersonalPhone()
+    }
     return
   }
   if (!card || card.expiresAt <= personal.serverNow()) return
@@ -997,11 +1003,11 @@ if (import.meta.env.MODE === 'personal-direct') {
   window.addEventListener('pagehide', () => personal.invalidate())
   window.addEventListener('blur', () => { personalWindowVisible = false; personal.invalidate() })
   window.addEventListener('focus', () => { personalWindowVisible = true })
-  updatePersonalPhone = mountPersonalPhone($('phone'), personal, () => !!page && page !== '-' && wear.inUse && !quit)
+  updatePersonalPhone = mountPersonalPhone($('phone'), personal, () => !!page && personalHostVisible && exiting === 'none' && wear.inUse && !quit)
   void startGlasses()
   setInterval(() => {
     if (personal.state.review && personal.state.review.expiresAt <= personal.serverNow()) personal.invalidate()
-    if (!document.hidden && !quit) void draw()
+    if (personalHostVisible && !document.hidden && !quit) void draw()
   }, POLL_MS)
   setInterval(() => {
     if (personal.state.history.some(row => !row.terminal)) void personal.checkHistory()
