@@ -137,7 +137,7 @@ CREATE TABLE IF NOT EXISTS settings (account_id TEXT PRIMARY KEY, json TEXT NOT 
 `
 
 /** `':memory:'` in tests; a file path gets its directory created and WAL. */
-export function createStore(path: string, clock: () => number = Date.now): Store {
+export function createStore(path: string, clock: () => number = Date.now) {
   if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true })
   const db = new DatabaseSync(path)
   if (path !== ':memory:') db.exec('PRAGMA journal_mode = WAL')
@@ -360,5 +360,57 @@ export function createStore(path: string, clock: () => number = Date.now): Store
       }
     }
   })
-  return store
+  return Object.assign(store, {
+    openPersonalJournal(uid: string) {
+      db.exec(`CREATE TABLE IF NOT EXISTS personal_sessions (
+        digest TEXT PRIMARY KEY, owner TEXT UNIQUE NOT NULL, expires_at INTEGER NOT NULL, key_digest TEXT);
+        CREATE TABLE IF NOT EXISTS personal_replay (digest TEXT PRIMARY KEY, expires_at INTEGER NOT NULL);`)
+      store.transaction(() => {
+        const bound = get('SELECT value FROM meta WHERE key = ?', 'personal_uid')
+        if (bound && bound.value !== uid) throw new Error('Personal journal belongs to another account')
+        if (!bound && (get('SELECT 1 FROM proposals LIMIT 1') || get('SELECT 1 FROM shortcuts LIMIT 1') ||
+          get('SELECT 1 FROM alerts LIMIT 1') || get('SELECT 1 FROM executions LIMIT 1'))) {
+          throw new Error('Personal Testnet requires a separate database')
+        }
+        run('INSERT OR IGNORE INTO meta VALUES (?, ?)', 'personal_uid', uid)
+      })
+      return {
+        createSession(digest: string, owner: string, expiresAt: number) {
+          return store.transaction(() => {
+            run('DELETE FROM personal_sessions WHERE expires_at <= ?', clock())
+            const active = get('SELECT count(*) AS total FROM personal_sessions')
+            if (Number(active?.total) >= 16) return false
+            run('INSERT INTO personal_sessions VALUES (?, ?, ?, NULL)', digest, owner, expiresAt)
+            return true
+          })
+        },
+        session(digest: string) {
+          const row = get('SELECT owner, key_digest FROM personal_sessions WHERE digest = ? AND expires_at > ?', digest, clock())
+          return row ? { owner: String(row.owner), keyDigest: row.key_digest === null ? null : String(row.key_digest) } : null
+        },
+        bind(owner: string, keyDigest: string) {
+          return store.transaction(() => {
+            if (get('SELECT 1 FROM personal_sessions WHERE owner != ? AND expires_at > ? AND key_digest IS NOT NULL', owner, clock())) return false
+            const result = db.prepare('UPDATE personal_sessions SET key_digest = ?, expires_at = ? WHERE owner = ? AND expires_at > ? AND key_digest IS NULL')
+              .run(keyDigest, clock() + 2 * 60 * 60_000, owner, clock())
+            return result.changes === 1
+          })
+        },
+        revoke(owner: string) {
+          run('DELETE FROM personal_sessions WHERE owner = ?', owner)
+        },
+        consume(digests: string[], expiresAt: number) {
+          return store.transaction(() => {
+            run('DELETE FROM personal_replay WHERE expires_at <= ?', clock())
+            if (new Set(digests).size !== digests.length || digests.some(digest => get('SELECT 1 FROM personal_replay WHERE digest = ?', digest))) return false
+            for (const digest of digests) run('INSERT INTO personal_replay VALUES (?, ?)', digest, expiresAt)
+            return true
+          })
+        },
+        history(owner: string) {
+          return many<Proposal>('SELECT json FROM proposals WHERE account_id = ? AND shortcut_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 50', ACCOUNT, owner)
+        },
+      }
+    },
+  })
 }

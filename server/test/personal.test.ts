@@ -1,0 +1,215 @@
+import assert from 'node:assert/strict'
+import { createHmac } from 'node:crypto'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { test } from 'node:test'
+import { encodeOperation, type PersonalOperation } from '../../shared/personal-wire.ts'
+import type { PersonalRequest } from '../src/personal-bybit.ts'
+
+const syntheticSecret = 'synthetic-secret-for-redaction'
+const apiKey = 'synthetic-personal-key'
+const uid = '12345'
+const position = { symbol: 'BTCUSDT', positionIdx: 0, side: 'Buy', size: '0.004', seq: 11, markPrice: '50000' }
+const permissions = { ContractTrade: ['Order', 'Position'], Wallet: [] as string[] }
+const account = { unifiedMarginStatus: 5, marginMode: 'REGULAR_MARGIN', isMasterTrader: false }
+const instrument = { symbol: 'BTCUSDT', status: 'Trading', contractType: 'LinearPerpetual', settleCoin: 'USDT',
+  lotSizeFilter: { qtyStep: '0.001', minOrderQty: '0.001', maxMktOrderQty: '100', minNotionalValue: '5' } }
+const result = (value: unknown) => ({ retCode: 0, retMsg: '', result: value })
+
+test('Personal HTTP relay isolates owners and journals a single uncertain write, then verifies partial cancellation after restart', async t => {
+  const { createPersonalServer } = await import('../src/personal-http.ts')
+  const { createStore } = await import('../src/store.ts')
+  const dir = mkdtempSync(join(tmpdir(), 'trade-shortcuts-personal-test-'))
+  const path = join(dir, 'test.db')
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+
+  let now = 1_800_000_000_012
+  let writes = 0
+  let reads = 0
+  let ref = ''
+  let orderObserved = false
+  let livePosition = { ...position }
+  let pageCursor = ''
+  let mode = 'normal'
+  let store = createStore(path, () => now)
+  const requests: PersonalRequest[] = []
+  const transmit = async (request: PersonalRequest) => {
+    requests.push(request)
+    assert.equal(request.url.origin, 'https://api-testnet.bybit.com')
+    const payload = request.body ?? request.url.search.slice(1)
+    const headers = request.headers
+    if (headers['X-BAPI-SIGN']) {
+      const text = headers['X-BAPI-TIMESTAMP'] + apiKey + '3000' + payload
+      assert.equal(headers['X-BAPI-SIGN'], createHmac('sha256', syntheticSecret).update(text).digest('hex'))
+    }
+    switch (request.url.pathname) {
+      case '/v5/user/query-api': reads++; return Response.json(result({
+        apiKey, readOnly: 0, type: 1, secret: syntheticSecret, expiredAt: '1970-01-01T00:00:00Z', userID: Number(uid),
+        permissions: mode === 'wallet' ? { ...permissions, Wallet: ['Withdraw'] } : permissions,
+      }))
+      case '/v5/account/info': reads++; return Response.json(result(account))
+      case '/v5/position/list': reads++; return Response.json(result({ category: 'linear', list: [livePosition], nextPageCursor: pageCursor }))
+      case '/v5/market/instruments-info': return Response.json(result({ category: 'linear', list: [instrument], nextPageCursor: '' }))
+      case '/v5/order/create': {
+        writes++
+        const body = JSON.parse(request.body ?? '')
+        assert.deepEqual(body, { category: 'linear', symbol: 'BTCUSDT', side: 'Sell', orderType: 'Market', qty: '0.004',
+          positionIdx: 0, reduceOnly: true, orderLinkId: ref, slippageToleranceType: 'Percent', slippageTolerance: '0.50' })
+        assert.ok(store.openExecutions().some(e => e.status === 'SUBMITTING'))
+        throw new Error(syntheticSecret)
+      }
+      case '/v5/order/realtime': return Response.json(result({ category: 'linear', list: [], nextPageCursor: '' }))
+      case '/v5/order/history': return Response.json(result({ category: 'linear', list: orderObserved ? [{
+        orderLinkId: ref, orderId: 'order-one', symbol: 'BTCUSDT', side: 'Sell', positionIdx: 0,
+        qty: '0.004', orderType: 'Market', reduceOnly: true, orderStatus: 'Cancelled', cumExecQty: '0.002', avgPrice: '49800',
+      }] : [], nextPageCursor: '' }))
+      default: assert.fail('Unexpected relay endpoint')
+    }
+  }
+
+  let server = createPersonalServer({ store, uid, transmit, clock: () => now })
+  const listen = async () => {
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
+    const address = server.address()
+    assert.ok(address && typeof address === 'object')
+    return 'http://127.0.0.1:' + address.port
+  }
+  let url = await listen()
+  t.after(() => { server.close(); store.close() })
+  const call = async (route: string, data?: unknown, token = '', expected = 200) => {
+    const res = await fetch(url + '/api/v1/personal/' + route, {
+      method: data === undefined ? 'GET' : 'POST',
+      headers: { 'Content-Type': 'application/json', ...(token && { Authorization: 'Bearer ' + token }) },
+      body: data === undefined ? undefined : JSON.stringify(data),
+    })
+    const body = await res.text()
+    assert.ok(!body.includes(syntheticSecret))
+    assert.equal(res.status, expected, body)
+    return JSON.parse(body)
+  }
+  const sign = (op: PersonalOperation, timestamp = ++now) => {
+    const { payload } = encodeOperation(op)
+    return { apiKey, timestamp, recvWindow: 3000, payload,
+      signature: createHmac('sha256', syntheticSecret).update(timestamp + apiKey + '3000' + payload).digest('hex') }
+  }
+  const signedPosition = () => sign({ kind: 'positions', symbol: 'BTCUSDT' })
+  const signedAccount = () => sign({ kind: 'accountInfo' })
+  const { token } = await call('session', {})
+  const { token: stranger } = await call('session', {})
+  const connect = async (expected = 200) => {
+    const { ticket } = await call('connect-ticket', { apiKey }, token)
+    return call('read', { ticket, envelopes: [sign({ kind: 'keyInfo' }), signedAccount(), signedPosition()] }, token, expected)
+  }
+  mode = 'wallet'
+  const beforeRejectedConnection = reads
+  await connect(422)
+  assert.equal(reads - beforeRejectedConnection, 1, 'Check key identity and permissions before forwarding any account or position read')
+  mode = 'normal'
+  const connection = await connect()
+  assert.equal(connection.connection.position.qty, '0.004')
+  assert.ok(!JSON.stringify(connection).includes(apiKey))
+
+  const startReview = async (expected = 200) => {
+    const { ticket } = await call('review-ticket', {}, token)
+    const res = await call('read', { ticket, envelopes: [signedAccount(), signedPosition()] }, token, expected)
+    return res.review
+  }
+  pageCursor = 'next-page'
+  await startReview(422)
+  pageCursor = ''
+  let review = await startReview()
+  await call('reserve', { proposalId: review.id }, stranger, 404)
+  await call('dismiss', { proposalId: review.id }, token)
+  await call('reserve', { proposalId: review.id }, token, 409)
+  assert.equal(writes, 0)
+
+  review = await startReview()
+  let reservation = await call('reserve', { proposalId: review.id }, token)
+  livePosition = { ...position, seq: 12 }
+  await call('read', { ticket: reservation.ticket, envelopes: [signedAccount(), signedPosition()] }, token, 409)
+  assert.equal(writes, 0)
+  livePosition = position
+
+  review = await startReview()
+  ref = review.orderLinkId
+  reservation = await call('reserve', { proposalId: review.id }, token)
+  const duplicate = await call('reserve', { proposalId: review.id }, token)
+  assert.equal(duplicate.receipt.id, reservation.receipt.id)
+  assert.equal(duplicate.ticket, undefined)
+  const envelope1 = signedAccount()
+  const envelope2 = signedPosition()
+  const untilRead = reads
+  await call('read', { ticket: reservation.ticket, envelopes: [envelope1, { ...envelope2, url: 'https://api.bybit.com' }] }, token, 400)
+  assert.equal(reads, untilRead)
+  await call('read', { ticket: reservation.ticket, envelopes: [envelope1, envelope2] }, token)
+  await call('read', { ticket: reservation.ticket, envelopes: [envelope1, envelope2] }, token, 409)
+  const envelope = sign({ kind: 'reduceOnlyMarketClose', symbol: 'BTCUSDT', side: 'Sell', qty: '0.004', positionIdx: 0, orderLinkId: ref })
+  for (const payload of [envelope.payload.replace('"qty":"0.004"', '"qty":"0.005"'), envelope.payload.replace('"reduceOnly":true', '"reduceOnly":false,"reduceOnly":true')]) {
+    await call('submit', { proposalId: review.id, envelope: { ...envelope, payload } }, token, 400)
+  }
+  await call('submit', { proposalId: review.id, envelope: { ...envelope, timestamp: now - 3000 } }, token, 409)
+  assert.equal(writes, 0)
+  const submitted = await call('submit', { proposalId: review.id, envelope }, token)
+  assert.equal(submitted.receipt.status, 'UNKNOWN')
+  assert.equal((await call('submit', { proposalId: review.id, envelope }, token)).receipt.id, submitted.receipt.id)
+  assert.equal(writes, 1)
+  assert.deepEqual((await call('history', undefined, stranger, 404)).history, undefined)
+  assert.equal((await call('history', undefined, token)).history[0].status, 'UNKNOWN')
+
+  await new Promise<void>(resolve => server.close(() => resolve()))
+  store.close()
+  store = createStore(path, () => now)
+  server = createPersonalServer({ store, uid, transmit, clock: () => now })
+  url = await listen()
+  const reconcile = async () => {
+    const { ticket } = await call('reconcile-ticket', { proposalId: review.id }, token)
+    return call('read', { ticket, envelopes: [sign({ kind: 'orderByRef', symbol: 'BTCUSDT', orderLinkId: ref }),
+      sign({ kind: 'orderHistory', symbol: 'BTCUSDT', orderLinkId: ref })] }, token)
+  }
+  assert.equal((await reconcile()).receipt.status, 'UNKNOWN')
+  orderObserved = true
+  now += 10_000
+  const filled = (await reconcile()).receipt
+  assert.equal(filled.status, 'PARTIALLY_FILLED')
+  assert.equal(filled.terminal, true)
+  assert.equal(filled.filledQty, 0.002)
+  assert.equal(filled.avgPrice, 49800)
+  assert.equal(filled.orderId, 'order-one')
+  assert.equal((await call('history', undefined, token)).history[0].id, submitted.receipt.id)
+  assert.equal(writes, 1)
+  assert.ok(!JSON.stringify(store.openExecutions()).includes(syntheticSecret))
+  assert.ok(requests.every(req => req.url.hostname === 'api-testnet.bybit.com'))
+})
+
+test('fixed Bybit adapter never follows redirects and propagates no response text on failure', async () => {
+  const { createPersonalBybit } = await import('../src/personal-bybit.ts')
+  const calls: PersonalRequest[] = []
+  const reply = createPersonalBybit(async r => {
+    calls.push(r)
+    return new Response(syntheticSecret, { status: 302, headers: { Location: 'https://api.bybit.com' } })
+  })
+  await assert.rejects(reply({ kind: 'positions', symbol: 'BTCUSDT' }, {
+    apiKey, timestamp: 1_800_000_000_012, recvWindow: 3000, signature: 'a'.repeat(64),
+    payload: 'category=linear&symbol=BTCUSDT&limit=50',
+  }), { message: 'Bybit Testnet unavailable' })
+  assert.equal(calls.length, 1)
+})
+
+test('reconciliation keeps the strongest order evidence across realtime and history', async () => {
+  const { bestPersonalOrderEvidence } = await import('../src/personal-state.ts')
+  const ref = 'hl-' + 'a'.repeat(32)
+  const order = { orderId: 'order-one', orderLinkId: ref, symbol: 'BTCUSDT', positionIdx: 0, side: 'Sell',
+    orderType: 'Market', reduceOnly: true, qty: '0.004', avgPrice: '49800' }
+  const page = (status: string, qty: string) => ({ category: 'linear', list: [{ ...order, orderStatus: status, cumExecQty: qty }] })
+  const execution = { id: 'id', proposalId: 'proposal', idempotencyKey: 'confirm', status: 'UNKNOWN', message: '',
+    createdAt: 0, updatedAt: 0, filledQty: 0, avgPrice: 0,
+    terms: { type: 'order', symbol: 'BTCUSDT', positionIdx: 0, side: 'Sell', qty: '0.004', reduceOnly: true, orderLinkId: ref } } as const
+  for (const evidence of [[page('Cancelled', '0.002'), page('Filled', '0.004')], [page('Filled', '0.004'), page('Cancelled', '0.002')]]) {
+    const decision = bestPersonalOrderEvidence(execution, evidence)
+    assert.equal(decision?.status, 'FILLED')
+    assert.equal(decision?.filledQty, 0.004)
+  }
+  assert.equal(bestPersonalOrderEvidence(execution, [page('PartiallyFilled', '0.002'), page('Cancelled', '0.002')])?.terminal, true)
+  assert.equal(bestPersonalOrderEvidence({ ...execution, filledQty: 0.002 }, [page('Cancelled', '0.001')]), undefined)
+})

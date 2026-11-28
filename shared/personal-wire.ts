@@ -1,0 +1,105 @@
+export const PERSONAL_SYMBOL = 'BTCUSDT'
+export const PERSONAL_WINDOW_MS = 3000
+export const PERSONAL_SLIPPAGE = '0.50'
+export const PERSONAL_MAX_QTY = '0.01'
+
+export type PersonalSide = 'Buy' | 'Sell'
+export type PersonalOperation =
+  | { kind: 'keyInfo' | 'accountInfo' | 'instruments' }
+  | { kind: 'positions'; symbol: typeof PERSONAL_SYMBOL; cursor?: string }
+  | { kind: 'orderByRef' | 'orderHistory'; symbol: typeof PERSONAL_SYMBOL; orderLinkId: string }
+  | { kind: 'reduceOnlyMarketClose'; symbol: typeof PERSONAL_SYMBOL; side: PersonalSide; qty: string; positionIdx: 0; orderLinkId: string }
+
+export type PersonalAuth = { apiKey: string; timestamp: number; recvWindow: number }
+export type PersonalEnvelope = PersonalAuth & { payload: string; signature: string }
+
+export const PERSONAL_PATH = {
+  keyInfo: '/v5/user/query-api',
+  accountInfo: '/v5/account/info',
+  instruments: '/v5/market/instruments-info',
+  positions: '/v5/position/list',
+  orderByRef: '/v5/order/realtime',
+  orderHistory: '/v5/order/history',
+  reduceOnlyMarketClose: '/v5/order/create',
+} as const
+
+export function encodeOperation(op: PersonalOperation): { method: 'GET' | 'POST'; path: string; payload: string } {
+  const path = PERSONAL_PATH[op.kind]
+  switch (op.kind) {
+    case 'keyInfo':
+    case 'accountInfo':
+      return { method: 'GET', path, payload: '' }
+    case 'positions':
+      return { method: 'GET', path, payload: new URLSearchParams({
+        category: 'linear', symbol: op.symbol, limit: '50', ...(op.cursor ? { cursor: op.cursor } : {}),
+      }).toString() }
+    case 'instruments':
+      return { method: 'GET', path, payload: 'category=linear&symbol=' + PERSONAL_SYMBOL }
+    case 'orderByRef':
+    case 'orderHistory':
+      return { method: 'GET', path, payload: new URLSearchParams({
+        category: 'linear', symbol: op.symbol, orderLinkId: op.orderLinkId,
+      }).toString() }
+    case 'reduceOnlyMarketClose':
+      return { method: 'POST', path, payload: JSON.stringify({
+        category: 'linear', symbol: op.symbol, side: op.side, orderType: 'Market', qty: op.qty,
+        positionIdx: op.positionIdx, reduceOnly: true, orderLinkId: op.orderLinkId,
+        slippageToleranceType: 'Percent', slippageTolerance: PERSONAL_SLIPPAGE,
+      }) }
+  }
+}
+
+export function signingBytes(auth: PersonalAuth, payload: string) {
+  return new TextEncoder().encode(`${auth.timestamp}${auth.apiKey}${auth.recvWindow}${payload}`)
+}
+
+export const PERSONAL_REVIEW_MS = 30_000
+export const PERSONAL_FRESH_MS = 5000
+export const PERSONAL_PREFIX = '/api/v1/personal/'
+export const PERSONAL_KEY_ID = /^[A-Za-z0-9_-]{8,128}$/
+
+export type PersonalPosition = {
+  symbol: typeof PERSONAL_SYMBOL; side: PersonalSide; positionIdx: 0; epoch: string; qty: string
+  markPrice: string; qtyStep: string; minQty: string; maxQty: string; minNotional: string
+}
+export type PersonalSnapshot = { account: string; observedAt: number; position: PersonalPosition | null }
+export type PersonalReview = { id: string; orderLinkId: string; expiresAt: number; snapshot: PersonalSnapshot & { position: PersonalPosition } }
+export type PersonalTicket = { ticket: string; issuedAt: number }
+export type PersonalReceipt = {
+  id: string; proposalId: string; orderLinkId: string; requestedQty: string
+  status: 'DISMISSED' | 'EXPIRED' | 'SUPERSEDED' | 'AUTHORIZED' | 'VALIDATING' | 'SUBMITTING' |
+    'ACKNOWLEDGED' | 'FILLED' | 'PARTIALLY_FILLED' | 'REJECTED' | 'UNKNOWN'
+  terminal: boolean; filledQty: number; avgPrice: number; orderId?: string; updatedAt: number; detail: string
+}
+
+export function personalDecimal(value: unknown): value is string {
+  return typeof value === 'string' && /^(?:0|[1-9]\d{0,9})(?:\.\d{1,8})?$/.test(value)
+}
+
+function decimalUnits(value: string) {
+  const [whole, fraction = ''] = value.split('.')
+  return BigInt(whole + fraction.padEnd(8, '0'))
+}
+
+export function validPersonalPosition(p: PersonalPosition) {
+  if (!p || p.symbol !== PERSONAL_SYMBOL || p.positionIdx !== 0 || (p.side !== 'Buy' && p.side !== 'Sell') ||
+    typeof p.epoch !== 'string' || !/^\d{1,20}$/.test(p.epoch) ||
+    ![p.qty, p.markPrice, p.qtyStep, p.minQty, p.maxQty, p.minNotional].every(v => personalDecimal(v) && Number(v) > 0)) return false
+  const qty = decimalUnits(p.qty)
+  return qty <= decimalUnits(PERSONAL_MAX_QTY) && qty >= decimalUnits(p.minQty) && qty <= decimalUnits(p.maxQty) &&
+    qty % decimalUnits(p.qtyStep) === 0n && qty * decimalUnits(p.markPrice) >= decimalUnits(p.minNotional) * 100_000_000n
+}
+
+export function samePersonalPosition(a: PersonalSnapshot, b: PersonalSnapshot) {
+  const x = a.position
+  const y = b.position
+  return a.account === b.account && !!x && !!y && validPersonalPosition(x) && validPersonalPosition(y) &&
+    x.symbol === y.symbol && x.positionIdx === y.positionIdx && x.epoch === y.epoch && x.side === y.side && x.qty === y.qty &&
+    x.qtyStep === y.qtyStep && x.minQty === y.minQty && x.maxQty === y.maxQty && x.minNotional === y.minNotional
+}
+
+export function personalClose(review: PersonalReview): PersonalOperation {
+  const p = review.snapshot.position
+  return { kind: 'reduceOnlyMarketClose', symbol: p.symbol, positionIdx: p.positionIdx, qty: p.qty,
+    side: p.side === 'Buy' ? 'Sell' : 'Buy', orderLinkId: review.orderLinkId }
+}

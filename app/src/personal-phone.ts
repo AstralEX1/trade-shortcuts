@@ -1,0 +1,149 @@
+import { h } from './phone/ui.ts'
+import { type createPersonalClient } from './personal-client.ts'
+import { importPersonalKey, signPersonal } from './personal-signer.ts'
+import type { PersonalReceipt } from '../../shared/personal-wire.ts'
+
+export function personalStatus(r: PersonalReceipt): string {
+  switch (r.status) {
+    case 'DISMISSED': return 'Dismissed · nothing sent'
+    case 'EXPIRED': return 'Expired · nothing sent'
+    case 'SUPERSEDED': return 'Replaced · nothing sent'
+    case 'AUTHORIZED': case 'VALIDATING': return 'Checking position'
+    case 'SUBMITTING': return 'Sending to Bybit'
+    case 'ACKNOWLEDGED': return 'Bybit acknowledged · awaiting fill'
+    case 'UNKNOWN': return 'Outcome unknown · check Bybit'
+    case 'FILLED': return `Filled ${r.filledQty} BTC · avg ${r.avgPrice} USDT`
+    case 'PARTIALLY_FILLED':
+      return `Partially filled ${r.filledQty} of ${r.requestedQty} BTC · avg ${r.avgPrice} USDT${r.terminal ? ' · remainder ended' : ''}`
+    case 'REJECTED': return 'Ended without a fill'
+  }
+}
+
+async function diagnostics() {
+  if (!window.isSecureContext || !crypto.subtle) return false
+  try {
+    const key = await importPersonalKey('trade-shortcuts-diagnostic-v1')
+    const { signature } = await signPersonal(key, { apiKey: 'synthetic-key', timestamp: 1_800_000_000_012, recvWindow: 3000 },
+      { kind: 'keyInfo' })
+    const exportRefused = await crypto.subtle.exportKey('raw', key).then(() => false, () => true)
+    return signature === '578fded7940d642dfacd445db0e327fd2f5a197128efb8700d15aea760a644eb' &&
+      exportRefused && key.usages.length === 1 && key.usages[0] === 'sign'
+  } catch { return false }
+}
+
+export function mountPersonalPhone(root: HTMLElement, client: ReturnType<typeof createPersonalClient>, glassesReady: () => boolean) {
+  root.classList.add('phone')
+  const info = h('p', { class: 'footnote', role: 'status', id: 'personal-diagnostics' }, 'Checking local Web Crypto…')
+  const message = h('p', { class: 'footnote', role: 'status', id: 'personal-status' })
+  const account = h('p', { class: 'footnote', id: 'personal-account' })
+  const key = h('input', { id: 'personal-key', class: 'row__input', type: 'text', autocomplete: 'off',
+    autocapitalize: 'none', autocorrect: 'off', spellcheck: 'false', maxlength: 128, disabled: true })
+  const secret = h('input', { id: 'personal-secret', class: 'row__input', type: 'password', autocomplete: 'off', maxlength: 256, disabled: true })
+  const connect = h('button', { id: 'personal-connect', class: 'row--btn is-accent', type: 'submit', disabled: true }, 'Connect Bybit Testnet')
+  const form = h('form', { class: 'group', autocomplete: 'off' },
+    h('label', { class: 'row row--field' }, h('span', {}, 'API Key'), key),
+    h('label', { class: 'row row--field' }, h('span', {}, 'API Secret'), secret),
+    h('div', { class: 'row' }, connect))
+  const review = h('button', { id: 'personal-review', class: 'row--btn is-accent', type: 'button' }, 'Review close on G2')
+  const disconnect = h('button', { class: 'row--btn', type: 'button' }, 'Disconnect')
+  const actions = h('div', { class: 'group', hidden: true }, h('div', { class: 'row' }, review, disconnect))
+  const history = h('div', { id: 'personal-history', class: 'group' })
+  const refresh = h('button', { class: 'row--btn', type: 'button', disabled: true }, 'Refresh History')
+  const glasses = h('span', { id: 'glasses', class: 'row__value' }, 'Looking for glasses…')
+  const clock = h('p', { class: 'footnote' })
+  root.append(h('main', { class: 'screen', 'aria-label': 'Personal Testnet' },
+    h('header', { class: 'nav' }, h('h1', { class: 'title-large' }, 'Personal Testnet')),
+    info,
+    h('div', { class: 'group' }, h('div', { class: 'row' }, h('span', {}, 'Glasses'), glasses)),
+    form, account, actions, message, clock,
+    h('h2', { class: 'group-label' }, 'History'), history, h('div', { class: 'row' }, refresh),
+    h('p', { class: 'footnote' }, 'Keep this session open to recover an uncertain order. Closing it or disconnecting ends access to its History.'),
+    h('h2', { class: 'group-label' }, 'Lens now'),
+    h('div', { class: 'lens' }, h('span', { id: 'preview-icon', class: 'lens__icon' }), h('pre', { id: 'preview', class: 'lens__text' })),
+  ))
+  let ready = false
+  const render = () => {
+    const { snapshot, message: text, history: rows, busy, clockOffsetMs } = client.state
+    connect.disabled = !ready || busy
+    key.disabled = connect.disabled
+    secret.disabled = connect.disabled
+    form.hidden = !!snapshot
+    actions.hidden = !snapshot
+    review.disabled = busy || !glassesReady()
+    disconnect.disabled = busy || rows.some(r => !r.terminal)
+    refresh.disabled = !snapshot || busy
+    message.textContent = text
+    account.textContent = snapshot ? [
+      'Testnet ' + snapshot.account, snapshot.position ? `${snapshot.position.symbol} ${snapshot.position.side === 'Buy' ? 'long' : 'short'} · ${snapshot.position.qty} BTC` : 'No open BTCUSDT position',
+      'Read at ' + new Date(snapshot.observedAt).toLocaleTimeString(),
+    ].join(' · ') : ''
+    clock.textContent = clockOffsetMs === null ? '' : `Relay clock offset estimate ${clockOffsetMs} ms`
+    history.replaceChildren(...(rows.length ? rows.map(r => h('div', { class: 'row' }, h('div', {},
+      h('strong', {}, personalStatus(r)),
+      h('p', { class: 'footnote' }, [r.orderLinkId, r.orderId, new Date(r.updatedAt).toLocaleTimeString(), r.detail].filter(Boolean).join(' · ')),
+    ))) : [h('div', { class: 'row' }, 'No receipts in this session')]))
+  }
+  void diagnostics().then(ok => {
+    ready = ok
+    const origin = location.origin === 'null' ? 'opaque origin' : location.protocol === 'https:' ? 'HTTPS origin' : 'local origin'
+    info.textContent = ok ? `Secure context · ${origin} · HMAC and export refusal verified` : 'Secure context and non-extractable Web Crypto unavailable'
+    render()
+  })
+  form.addEventListener('submit', e => {
+    e.preventDefault()
+    if (!ready || connect.disabled) return
+    const apiKey = key.value.trim()
+    const pending = client.connect(apiKey, secret.value)
+    form.reset()
+    void pending
+  })
+  review.addEventListener('click', () => void client.requestReview())
+  disconnect.addEventListener('click', () => void client.disconnect())
+  refresh.addEventListener('click', () => void client.checkHistory())
+  render()
+  return render
+}
+
+// This module's direct probe is reached only by the separate diagnostic build.
+export function mountPersonalDirectPhone(root: HTMLElement) {
+  root.classList.add('phone')
+  const info = h('p', { class: 'footnote', role: 'status' }, 'Checking local Web Crypto…')
+  const result = h('p', { class: 'footnote', role: 'status' })
+  const key = h('input', { class: 'row__input', autocomplete: 'off', autocapitalize: 'none', spellcheck: 'false', maxlength: 128, disabled: true })
+  const secret = h('input', { class: 'row__input', type: 'password', autocomplete: 'off', maxlength: 256, disabled: true })
+  const run = h('button', { type: 'submit', class: 'row--btn is-accent', disabled: true }, 'Probe signed Testnet read')
+  const form = h('form', { class: 'group', autocomplete: 'off' },
+    h('label', { class: 'row row--field' }, h('span', {}, 'Testnet API key'), key),
+    h('label', { class: 'row row--field' }, h('span', {}, 'Testnet API secret'), secret), h('div', { class: 'row' }, run))
+  root.append(h('main', { class: 'screen' }, h('header', { class: 'nav' }, h('h1', { class: 'title-large' }, 'Testnet network probe')),
+    info, form, result))
+  void diagnostics().then(ok => {
+    const origin = location.origin === 'null' ? 'opaque origin' : location.protocol === 'https:' ? 'HTTPS origin' : 'local origin'
+    info.textContent = ok ? `Secure context · ${origin} · HMAC and export refusal verified` : 'Secure context and non-extractable Web Crypto unavailable'
+    run.disabled = key.disabled = secret.disabled = !ok
+  })
+  form.addEventListener('submit', event => {
+    event.preventDefault()
+    if (run.disabled) return
+    const apiKey = key.value.trim()
+    if (!/^[A-Za-z0-9_-]{8,128}$/.test(apiKey) || !secret.value) return
+    const imported = importPersonalKey(secret.value)
+    form.reset()
+    run.disabled = true
+    const start = performance.now()
+    void imported.then(async localKey => {
+      const signed = await signPersonal(localKey, { apiKey, timestamp: Date.now(), recvWindow: 3000 }, { kind: 'keyInfo' })
+      if (document.hidden) throw new Error()
+      const res = await fetch('https://api-testnet.bybit.com/v5/user/query-api', {
+        method: 'GET', redirect: 'error', credentials: 'omit', cache: 'no-store', signal: AbortSignal.timeout(4000),
+        headers: { 'X-BAPI-API-KEY': signed.apiKey, 'X-BAPI-TIMESTAMP': String(signed.timestamp),
+          'X-BAPI-RECV-WINDOW': String(signed.recvWindow), 'X-BAPI-SIGN': signed.signature },
+      })
+      const report = await res.json().catch(() => null) as { retCode?: unknown } | null
+      const latency = Math.round(performance.now() - start)
+      result.textContent = res.ok && report?.retCode === 0 ? `Signed read succeeded · ${latency} ms`
+        : `Readable rejection · HTTP ${res.status}${Number.isSafeInteger(report?.retCode) ? ' · Bybit ' + report?.retCode : ''} · ${latency} ms`
+    }).catch(() => { result.textContent = 'The signed read was unavailable. Check the host network allowance, preflight and clock.' })
+      .finally(() => { run.disabled = false })
+  })
+}

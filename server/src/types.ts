@@ -254,6 +254,8 @@ export interface Execution {
   orderId?: string
   filledQty: number
   avgPrice: number
+  /** Exchange evidence that a partial fill has no remainder left working. */
+  terminal?: boolean
   createdAt: number
   updatedAt: number
   /** What a filled or applied write changed, read back from Bybit after it: "0.05 → 0.025 BTC", "stop none → 60,760" */

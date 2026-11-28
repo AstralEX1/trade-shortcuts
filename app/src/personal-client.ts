@@ -1,0 +1,212 @@
+import {
+  PERSONAL_FRESH_MS, PERSONAL_KEY_ID, PERSONAL_PREFIX, PERSONAL_REVIEW_MS, PERSONAL_SYMBOL, PERSONAL_WINDOW_MS,
+  personalClose, samePersonalPosition, validPersonalPosition,
+  type PersonalOperation, type PersonalReceipt, type PersonalReview, type PersonalSnapshot, type PersonalTicket,
+} from '../../shared/personal-wire.ts'
+import { importPersonalKey, signPersonal } from './personal-signer.ts'
+
+const positionOps = [{ kind: 'accountInfo' }, { kind: 'positions', symbol: PERSONAL_SYMBOL }] as const
+type Request = (route: string, token: string, body?: object) => Promise<unknown>
+type Connection = { key: CryptoKey; apiKey: string; token: string }
+type Reservation = Partial<PersonalTicket> & { receipt: PersonalReceipt }
+
+export function personalRequest(origin: string): Request {
+  return async (route, token, body) => {
+    const res = await fetch(origin + PERSONAL_PREFIX + route, {
+      method: body ? 'POST' : 'GET',
+      headers: { ...(body && { 'Content-Type': 'application/json' }), ...(token && { Authorization: 'Bearer ' + token }) },
+      body: body ? JSON.stringify(body) : undefined,
+      credentials: 'omit', cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(7000),
+    })
+    if (!res.ok) throw new Error('Personal relay request failed')
+    return res.json()
+  }
+}
+
+export function createPersonalClient(o: {
+  now?: () => number; request: Request; foreground: () => boolean; changed: () => void
+  sign?: typeof signPersonal
+}) {
+  const now = o.now ?? Date.now
+  const sign = o.sign ?? signPersonal
+  let connection: Connection | null = null
+  let generation = 0
+  let inFlight = false
+  let offset = 0
+  let lastSignedAt = 0
+  const state = {
+    snapshot: null as PersonalSnapshot | null, review: null as PersonalReview | null,
+    history: [] as PersonalReceipt[], lastProposalId: '', message: '', busy: false, clockOffsetMs: null as number | null,
+  }
+  const update = (patch: Partial<typeof state>) => { Object.assign(state, patch); o.changed() }
+  const serverNow = () => now() + offset
+  const call = <T>(route: string, token: string, body?: object) => o.request(route, token, body) as Promise<T>
+  const attempt = () => {
+    if (inFlight || state.busy) return false
+    inFlight = true
+    update({ busy: true, message: '' })
+    return true
+  }
+  const done = () => { inFlight = false; update({ busy: false }) }
+  const foreground = (mark: number) => o.foreground() && generation === mark
+
+  async function challenge<T extends Partial<PersonalTicket>>(route: string, token: string, body: object) {
+    const before = now()
+    const t = await call<T>(route, token, body)
+    const after = now()
+    if (!t.ticket) return t
+    if (!Number.isSafeInteger(t.issuedAt) || after < before || after - before > 1200) throw new Error()
+    offset = t.issuedAt! - Math.floor((before + after) / 2)
+    update({ clockOffsetMs: offset })
+    return t
+  }
+
+  async function envelope(c: Connection, op: PersonalOperation) {
+    const timestamp = Math.max(serverNow(), lastSignedAt + 1)
+    lastSignedAt = timestamp
+    return sign(c.key, { apiKey: c.apiKey, timestamp, recvWindow: PERSONAL_WINDOW_MS }, op)
+  }
+
+  async function read<T>(c: Connection, slot: PersonalTicket, operations: readonly PersonalOperation[]) {
+    const envelopes = await Promise.all(operations.map(op => envelope(c, op)))
+    return call<T>('read', c.token, { ticket: slot.ticket, envelopes })
+  }
+
+  function fresh(snapshot: PersonalSnapshot) {
+    const age = serverNow() - snapshot.observedAt
+    return Number.isSafeInteger(snapshot.observedAt) && age >= -500 && age < PERSONAL_FRESH_MS
+  }
+
+  async function refreshHistory(c: Connection) {
+    const data = await call<{ history: PersonalReceipt[] }>('history', c.token)
+    if (connection === c) update({ history: data.history })
+  }
+
+  async function reconcile(c: Connection, row: PersonalReceipt, mark: number) {
+    if (!foreground(mark) || !['ACKNOWLEDGED', 'PARTIALLY_FILLED', 'UNKNOWN'].includes(row.status) ||
+      row.terminal || !/^hl-[a-f0-9]{32}$/.test(row.orderLinkId)) return
+    const ticket = await challenge<PersonalTicket>('reconcile-ticket', c.token, { proposalId: row.proposalId })
+    if (!foreground(mark)) return
+    const ref = { symbol: PERSONAL_SYMBOL, orderLinkId: row.orderLinkId } as const
+    await read(c, ticket, [{ kind: 'orderByRef', ...ref }, { kind: 'orderHistory', ...ref }])
+  }
+
+  return {
+    state,
+    serverNow,
+    async connect(apiKey: string, secret: string) {
+      if (connection || !attempt()) return
+      let token = ''
+      const mark = generation
+      try {
+        if (!PERSONAL_KEY_ID.test(apiKey) || !secret || secret.length > 256) throw new Error()
+        const imported = importPersonalKey(secret)
+        secret = ''
+        const key = await imported
+        if (!foreground(mark)) throw new Error()
+        token = (await call<{ token: string }>('session', '', {})).token
+        const c = { key, apiKey, token }
+        const slot = await challenge<PersonalTicket>('connect-ticket', c.token, { apiKey })
+        if (!foreground(mark)) throw new Error()
+        const { connection: snapshot } = await read<{ connection: PersonalSnapshot }>(c, slot, [{ kind: 'keyInfo' }, ...positionOps])
+        if (!foreground(mark) || !fresh(snapshot) || !/^…\d{4}$/.test(snapshot.account) ||
+          (snapshot.position && !validPersonalPosition(snapshot.position))) throw new Error()
+        connection = c
+        update({ snapshot, message: snapshot.position ? 'Testnet connected' : 'Testnet connected · no BTCUSDT position' })
+        await refreshHistory(c).catch(() => {})
+      } catch {
+        if (token) await call('disconnect', token, {}).catch(() => {})
+        update({ message: 'Could not verify the Testnet account, key permissions or position.' })
+      } finally {
+        secret = ''
+        done()
+      }
+    },
+    async requestReview() {
+      const c = connection
+      if (!c || !o.foreground() || !attempt()) return
+      const mark = ++generation
+      update({ review: null, lastProposalId: '' })
+      try {
+        const slot = await challenge<PersonalTicket>('review-ticket', c.token, {})
+        if (!foreground(mark)) return
+        const { review } = await read<{ review: PersonalReview }>(c, slot, positionOps)
+        if (!foreground(mark) || review.snapshot.account !== state.snapshot?.account || !fresh(review.snapshot) ||
+          !validPersonalPosition(review.snapshot.position) || !/^[a-f0-9-]{36}$/.test(review.id) || !/^hl-[a-f0-9]{32}$/.test(review.orderLinkId) ||
+          !Number.isSafeInteger(review.expiresAt) || review.expiresAt <= serverNow() ||
+          review.expiresAt - serverNow() > PERSONAL_REVIEW_MS + 500) throw new Error()
+        const snapshot = Object.freeze({ ...review.snapshot, position: Object.freeze({ ...review.snapshot.position }) })
+        update({ snapshot, review: Object.freeze({ ...review, snapshot }), message: 'Review on glasses' })
+      } catch {
+        update({ message: 'Review unavailable. Check the position and any unresolved order in History.' })
+      } finally {
+        done()
+      }
+    },
+    invalidate() {
+      generation++
+      if (state.review) update({ review: null, message: 'Review ended. Open a new review.' })
+    },
+    async choose(displayed: PersonalReview, choice: 'dismiss' | 'confirm') {
+      const c = connection
+      if (!c || !o.foreground() || displayed !== state.review) return
+      if (displayed.expiresAt <= serverNow()) {
+        update({ review: null, message: 'Review expired. Open a new review.' })
+        return
+      }
+      if (!attempt()) return
+      const mark = generation
+      const body = { proposalId: displayed.id }
+      update({ lastProposalId: displayed.id })
+      let step = 'before-submit'
+      try {
+        if (choice === 'dismiss') {
+          await call('dismiss', c.token, body)
+          update({ message: 'Dismissed · nothing sent' })
+          return
+        }
+        const r = await challenge<Reservation>('reserve', c.token, body)
+        if (!r.ticket) { update({ message: 'See the existing execution in History' }); return }
+        const authorized = () => foreground(mark) && displayed === state.review && displayed.expiresAt > serverNow()
+        if (!authorized()) throw new Error()
+        const slot = { ticket: r.ticket, issuedAt: r.issuedAt! }
+        const { evidence } = await read<{ evidence: PersonalSnapshot }>(c, slot, positionOps)
+        if (!authorized() || !fresh(evidence) || evidence.observedAt < slot.issuedAt ||
+          !samePersonalPosition(displayed.snapshot, evidence)) throw new Error()
+        const signed = await envelope(c, personalClose(displayed))
+        if (!authorized() || !fresh(evidence) || serverNow() - signed.timestamp >= PERSONAL_WINDOW_MS) throw new Error()
+        step = 'submitting'
+        const result = await call<{ receipt: PersonalReceipt }>('submit', c.token, { ...body, envelope: signed })
+        update({ message: result.receipt.status === 'ACKNOWLEDGED' ? 'Bybit acknowledged · waiting for fill' : 'See execution status in History' })
+      } catch {
+        if (choice === 'confirm' && step === 'before-submit') await call('abort', c.token, body).catch(() => {})
+        update({ message: step === 'submitting' ? 'Reply lost. Check History and Bybit for the outcome.' : 'Review ended. No order was sent from this review.' })
+      } finally {
+        update({ review: null })
+        await refreshHistory(c).catch(() => {})
+        done()
+      }
+    },
+    async checkHistory() {
+      const c = connection
+      if (!c || inFlight || !o.foreground()) return
+      inFlight = true
+      const mark = generation
+      try {
+        await refreshHistory(c)
+        const pending = state.history.find(row => !row.terminal && ['ACKNOWLEDGED', 'PARTIALLY_FILLED', 'UNKNOWN'].includes(row.status))
+        if (!pending) return
+        await reconcile(c, pending, mark)
+        await refreshHistory(c)
+      } catch { /* The previous receipt remains visible with its last verified status. */ }
+      finally { inFlight = false; o.changed() }
+    },
+    async disconnect() {
+      generation++
+      const c = connection
+      connection = null
+      update({ review: null, snapshot: null, history: [], lastProposalId: '', message: 'Disconnected', clockOffsetMs: null })
+      if (c) await call('disconnect', c.token, {}).catch(() => {})
+    },
+  }
+}

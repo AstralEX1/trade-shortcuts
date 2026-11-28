@@ -1,3 +1,4 @@
+import { PERSONAL_SLIPPAGE, type PersonalReview } from '../../shared/personal-wire.ts'
 import type { Execution, Position, Proposal, ServerState, Side } from '../../server/src/types.ts'
 import type { ConditionType } from '../../server/src/registry.ts'
 import { coin, price } from '../../server/src/format.ts'
@@ -364,7 +365,26 @@ function detail(p: Position, at: number, total: number, v: View): Screen {
 /** What a tap does on the choice under `>`, said in the hint line. */
 const TAP: Record<Choice, string> = { dismiss: 'tap: dismiss', confirm: 'tap: confirm', ok: 'tap: OK', review: 'tap: review', close: 'tap: close', pick: 'tap: pick', 'ack-glasses-test': 'tap: OK' }
 
-function framed(o: { layout: 'alert' | 'review'; key: string; head: Record<string, string>; labels: string[]; choices: Choice[]; icon: IconName; card: Proposal | null; hint: (at: number) => string }, v: View): Screen {
+export function personalScreen(o: {
+  review: PersonalReview | null; cursor: View['cursor']; account?: string; status: string
+}): Screen {
+  const card = o.review
+  if (!card) return {
+    layout: 'quiet', key: 'personal', text: { top: o.account ? `Personal Testnet ${o.account}` : 'Personal Testnet',
+      risk: fit(o.status || 'Open a review on your phone', INNER_PX.risk) },
+    tone: { ...TONE }, icon: '', choices: [], at: 0, card: null,
+  }
+  const p = card.snapshot.position
+  return framed({
+    layout: 'review', key: 'personal:' + card.id, card: null, icon: 'check',
+    head: { ask: `Close ${p.qty} ${p.symbol} ${sideWord(p.side)}?`,
+      terms: `Testnet ${card.snapshot.account} · one-way (slot 0)\nMarket · reduce-only · ${PERSONAL_SLIPPAGE}% tolerance` },
+    labels: ['Dismiss', `${p.side === 'Buy' ? 'Sell' : 'Buy'} ${p.qty} BTC · confirm`], choices: ['dismiss', 'confirm'],
+    hint: at => `swipe: choose · ${TAP[at ? 'confirm' : 'dismiss']}`,
+  }, { cursor: o.cursor })
+}
+
+function framed(o: { layout: 'alert' | 'review'; key: string; head: Record<string, string>; labels: string[]; choices: Choice[]; icon: IconName; card: Proposal | null; hint: (at: number) => string }, v: Pick<View, 'cursor' | 'voice'>): Screen {
   const at = v.cursor?.key === o.key ? Math.min(v.cursor.at, o.labels.length - 1) : 0 // Dismiss first: a stray tap must not trade
   const text: Record<string, string> = { frame: '', opt1: '', opt2: '', hint: fit(v.voice || o.hint(at), INNER_PX.hint) } // the mic bar, a countdown or a voice note
   for (const [box, t] of Object.entries(o.head)) text[box] = t.split('\n').map(l => (box === 'queue' ? l && alignRight(l, INNER_PX.queue) : fit(l, INNER_PX[box]))).join('\n')

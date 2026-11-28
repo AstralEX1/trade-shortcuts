@@ -1,0 +1,81 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import type { PersonalEnvelope, PersonalPosition, PersonalReceipt, PersonalReview } from '../../shared/personal-wire.ts'
+
+const now = 1_800_000_000_012
+const position: PersonalPosition = { symbol: 'BTCUSDT', positionIdx: 0, side: 'Buy', qty: '0.004', epoch: '11',
+  markPrice: '50000', minQty: '0.001', maxQty: '100', qtyStep: '0.001', minNotional: '5' }
+const snapshot = { account: '…2345', observedAt: now, position }
+const review: PersonalReview = { id: '5329350b-f60d-4df0-bddb-1d9e44599324', orderLinkId: 'hl-' + 'a'.repeat(32),
+  expiresAt: now + 30_000, snapshot }
+const receipt: PersonalReceipt = { id: 'stable-execution', proposalId: review.id, orderLinkId: review.orderLinkId,
+  status: 'ACKNOWLEDGED', terminal: false, updatedAt: now, detail: '', filledQty: 0, avgPrice: 0, requestedQty: '0.004' }
+const secret = 'synthetic-phone-only'
+
+for (const scenario of ['dismiss', 'size', 'side', 'slot', 'epoch', 'account', 'stale', 'hidden', 'expired', 'changed card', 'duplicate and lost reply']) {
+  test('Personal local review: ' + scenario, async () => {
+    const { createPersonalClient } = await import('../src/personal-client.ts')
+    const { signPersonal } = await import('../src/personal-signer.ts')
+    let writes = 0
+    let signatures = 0
+    let foreground = true
+    let time = now
+    let history: PersonalReceipt[] = []
+    let mode = ''
+    const client = createPersonalClient({
+      now: () => time, foreground: () => foreground, changed: () => {},
+      sign: (...args) => {
+        if (args[2].kind === 'reduceOnlyMarketClose') signatures++
+        return signPersonal(...args)
+      },
+      request: async (route, token, body) => {
+        assert.ok(!JSON.stringify({ token, body }).includes(secret))
+        const ticket = { ticket: 'scoped-slot', issuedAt: now }
+        switch (route) {
+          case 'session': return { token: 'session-bearer' }
+          case 'connect-ticket': mode = 'connect'; return ticket
+          case 'review-ticket': mode = 'review'; return ticket
+          case 'reserve': mode = 'validate'; return { ...ticket, receipt: { ...receipt, status: 'VALIDATING' } }
+          case 'abort': return {}
+          case 'dismiss': return {}
+          case 'history': return { history }
+          case 'read': {
+            if (mode === 'connect') return { connection: snapshot }
+            if (mode === 'review') return { review }
+            if (scenario === 'hidden') { foreground = false; client.invalidate() }
+            const changed = { ...position }
+            if (scenario === 'size') changed.qty = '0.005'
+            if (scenario === 'side') changed.side = 'Sell'
+            if (scenario === 'slot') Object.assign(changed, { positionIdx: 1 })
+            if (scenario === 'epoch') changed.epoch = '12'
+            return { evidence: { account: scenario === 'account' ? '…2346' : snapshot.account,
+              observedAt: scenario === 'stale' ? now - 5000 : now, position: changed } }
+          }
+          case 'submit': {
+            writes++
+            const env = (body as { envelope: PersonalEnvelope }).envelope
+            assert.equal(JSON.parse(env.payload).qty, '0.004')
+            history = [receipt]
+            throw new Error(secret)
+          }
+          default: assert.fail('Unexpected route')
+        }
+      },
+    })
+    await client.connect('synthetic-personal-key', secret)
+    await client.requestReview()
+    assert.deepEqual(client.state.review, review)
+    const displayed = client.state.review!
+    if (scenario === 'dismiss') await client.choose(displayed, 'dismiss')
+    else if (scenario === 'expired') { time = now + 30_000; await client.choose(displayed, 'confirm') }
+    else if (scenario === 'changed card') {
+      await client.requestReview()
+      await client.choose({ ...displayed }, 'confirm')
+    } else await Promise.all([client.choose(displayed, 'confirm'), client.choose(displayed, 'confirm')])
+    const expected = scenario === 'duplicate and lost reply' ? 1 : 0
+    assert.equal(signatures, expected)
+    assert.equal(writes, expected)
+    assert.ok(!client.state.message.includes(secret))
+    if (expected) assert.equal(client.state.history[0].id, 'stable-execution')
+  })
+}

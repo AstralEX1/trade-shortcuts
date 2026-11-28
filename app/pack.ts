@@ -6,13 +6,23 @@ import { serverAddress } from './src/server-address.ts'
 
 // The first origin is the default backend; every origin is allowlisted, so Settings › Connection can switch between them.
 const args = process.argv.slice(2)
-const output = args.find(a => a.endsWith('.ehpk')) ?? 'trade-shortcuts.ehpk'
+const personal = args[0] === '--personal'
+const direct = args[0] === '--personal-direct-diagnostic'
+if (personal || direct) args.shift()
+const mode = personal ? 'personal' : direct ? 'personal-direct' : 'production'
+const output = args.find(a => a.endsWith('.ehpk')) ?? (personal || direct ? `trade-shortcuts-${mode}.ehpk` : 'trade-shortcuts.ehpk')
 let origins: string[]
 try {
   origins = args.filter(a => !a.endsWith('.ehpk')).map(serverAddress)
+  if (direct) {
+    if (origins.length) throw new Error()
+    origins = ['https://api-testnet.bybit.com']
+  }
   if (!origins.length || origins.some(o => !o.startsWith('https://') || new URL(o).origin !== o)) throw new Error()
+  if (personal && (origins.length !== 1 || /(?:^|\.)bybit\.com$/i.test(new URL(origins[0]).hostname))) throw new Error()
 } catch {
-  console.error('Usage: npm run pack -- https://your-backend.example [https://another-backend.example …] [output.ehpk]')
+  console.error('Usage: npm run pack -- [--personal] https://your-backend.example [output.ehpk]')
+  console.error('       npm run pack -- --personal-direct-diagnostic [output.ehpk]')
   process.exit(1)
 }
 const origin = origins[0]
@@ -24,8 +34,18 @@ try {
   const manifest = JSON.parse(readFileSync('app/app.json', 'utf8'))
   const network = manifest.permissions.find((permission: { name: string }) => permission.name === 'network')
   network.whitelist = origins
+  if (personal || direct) {
+    manifest.package_id = personal ? 'com.tradeshortcuts.personalpoc' : 'com.tradeshortcuts.personalprobe'
+    manifest.name = personal ? 'Shortcuts Testnet' : 'Testnet Probe'
+    manifest.tagline = personal ? 'Confirm a read-backed Testnet close on G2' : 'Read-only Testnet network diagnostic'
+    manifest.description = personal
+      ? 'A private pilot for one BTCUSDT reduce-only Testnet close. Keys stay in the phone WebView. Confirmation uses G2 or R1.'
+      : 'Checks a single signed Bybit Testnet read from an installed Even Hub WebView.'
+    network.desc = personal ? 'Sends bounded signed requests to the Trade Shortcuts Testnet relay.' : 'Reads key information from Bybit Testnet.'
+    manifest.permissions = [network]
+  }
   writeFileSync(manifestPath, JSON.stringify(manifest))
-  execFileSync('npm', ['run', 'build', '--', '--outDir', dist], {
+  execFileSync('npm', ['run', 'build', '--', '--mode', mode, '--outDir', dist], {
     stdio: 'inherit',
     env: { ...process.env, VITE_TRADE_SHORTCUTS_BACKEND_ORIGIN: origin, VITE_DEMO_TOKEN: '' },
   })

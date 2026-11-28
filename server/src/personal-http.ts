@@ -1,0 +1,355 @@
+import { createHash, randomBytes, randomUUID } from 'node:crypto'
+import { createServer } from 'node:http'
+import {
+  PERSONAL_FRESH_MS, PERSONAL_KEY_ID, PERSONAL_PREFIX, PERSONAL_REVIEW_MS, PERSONAL_SYMBOL, PERSONAL_WINDOW_MS,
+  encodeOperation, personalClose, samePersonalPosition,
+  type PersonalEnvelope, type PersonalOperation, type PersonalReceipt, type PersonalReview, type PersonalSnapshot,
+} from '../../shared/personal-wire.ts'
+import { closeProposal, saveExecutionOutcome } from './execute.ts'
+import { HttpError, readBody, send } from './http.ts'
+import { createPersonalBybit, PersonalBybitError, type PersonalRequest } from './personal-bybit.ts'
+import { bestPersonalOrderEvidence, personalPosition, validOrderId, verifyPersonalKey } from './personal-state.ts'
+import type { createStore } from './store.ts'
+import type { Execution, Proposal } from './types.ts'
+
+type Body = Record<string, unknown>
+type Ticket = {
+  id: string; owner: string; keyDigest: string; at: number; operations: PersonalOperation[]
+  purpose: 'connect' | 'review' | 'validate' | 'reconcile'; proposalId?: string; used?: boolean
+}
+const sha = (s: string) => createHash('sha256').update(s).digest('hex')
+const isToken = /^[A-Za-z0-9_-]{43}$/
+const ticketMs = 8000
+const missing = () => new HttpError(404, 'Personal session or record not found')
+const changed = () => new HttpError(409, 'Review changed or expired. Request a new review.')
+const bad = () => new HttpError(400, 'Invalid Personal request')
+const boundedId = (v: unknown): v is string => typeof v === 'string' && /^[a-f0-9-]{36}$/.test(v)
+const isBody = (v: unknown): v is Body => !!v && typeof v === 'object' && !Array.isArray(v)
+const fields = (body: Body, ...names: string[]) => {
+  if (Object.keys(body).length !== names.length || names.some(n => !Object.hasOwn(body, n))) throw bad()
+}
+const positionOps = [{ kind: 'accountInfo' }, { kind: 'positions', symbol: PERSONAL_SYMBOL }] as const
+const terminal = (e: Execution) => e.terminal === true || e.status === 'FILLED' || e.status === 'REJECTED'
+
+export function createPersonalServer(o: {
+  store: ReturnType<typeof createStore>; uid: string; clock?: () => number
+  transmit?: (request: PersonalRequest) => Promise<Response>
+}) {
+  const { store, uid, clock = Date.now } = o
+  if (!/^[1-9][0-9]{3,19}$/.test(uid)) throw new Error('Set the pilot Testnet UID')
+  const journal = store.openPersonalJournal(uid)
+  const exchange = createPersonalBybit(o.transmit)
+  const account = '…' + uid.slice(-4)
+  const tickets = new Map<string, Ticket>()
+  const reviews = new Map<string, PersonalReview>()
+  const fresh = new Map<string, { at: number; keyDigest: string }>()
+  let budgetSince = clock()
+  let admissions = 0
+  let requests = 0
+
+  function save(e: Execution, patch: Partial<Execution>) {
+    const next = { ...e, ...patch, updatedAt: clock() }
+    saveExecutionOutcome(store, next)
+    return next
+  }
+  for (const e of store.openExecutions()) {
+    if (e.status === 'SUBMITTING') save(e, { status: 'UNKNOWN', message: 'Relay restarted during submission' })
+    if (e.status === 'AUTHORIZED' || e.status === 'VALIDATING') save(e, { status: 'REJECTED', message: 'Review expired on restart' })
+  }
+
+  function issue(spec: Omit<Ticket, 'id' | 'at'>) {
+    const now = clock()
+    for (const [id, t] of tickets) {
+      if (t.at + ticketMs <= now || (t.owner === spec.owner && t.purpose === spec.purpose)) tickets.delete(id)
+      else if (spec.purpose === 'connect' && t.purpose === 'connect' && t.keyDigest === spec.keyDigest) {
+        throw new HttpError(429, 'A connection attempt is already active')
+      }
+    }
+    const t = { ...spec, id: randomUUID(), at: now }
+    tickets.set(t.id, t)
+    return { ticket: t.id, issuedAt: now }
+  }
+
+  function requireProposal(owner: string, id: unknown) {
+    const p = boundedId(id) ? store.proposal(id) : null
+    if (!p || p.shortcutId !== owner) throw missing()
+    return p
+  }
+
+  function receipt(p: Proposal, e = store.executionByProposal(p.id)): PersonalReceipt {
+    if (p.terms.type !== 'order') throw missing()
+    let status = e?.status ?? p.status
+    if (!e && status === 'PENDING' && p.expiresAt <= clock()) status = 'EXPIRED'
+    if (status === 'PENDING' || status === 'APPLIED' || status === 'SIMULATED') throw missing()
+    return {
+      id: e?.id ?? p.id, proposalId: p.id, orderLinkId: p.terms.orderLinkId, requestedQty: p.terms.qty, status,
+      terminal: e ? terminal(e) : true, filledQty: e?.filledQty ?? 0, avgPrice: e?.avgPrice ?? 0,
+      ...(e?.orderId && { orderId: e.orderId }), updatedAt: e?.updatedAt ?? p.createdAt,
+      detail: e?.message ?? '',
+    }
+  }
+
+  function authorizeEnvelope(raw: unknown, operation: PersonalOperation, keyDigest: string, minAt: number) {
+    if (!isBody(raw)) throw bad()
+    fields(raw, 'apiKey', 'timestamp', 'recvWindow', 'payload', 'signature')
+    if (typeof raw.apiKey !== 'string' || !PERSONAL_KEY_ID.test(raw.apiKey) || sha(raw.apiKey) !== keyDigest ||
+      raw.recvWindow !== PERSONAL_WINDOW_MS || typeof raw.signature !== 'string' || !/^[0-9a-f]{64}$/.test(raw.signature) ||
+      raw.payload !== encodeOperation(operation).payload || !Number.isSafeInteger(raw.timestamp)) throw bad()
+    const env = raw as PersonalEnvelope
+    const now = clock()
+    if (env.timestamp < minAt || env.timestamp <= now - PERSONAL_WINDOW_MS || env.timestamp > now + 500) throw changed()
+    return env
+  }
+  const consume = (envs: PersonalEnvelope[]) => journal.consume(
+    envs.map(env => sha(JSON.stringify([env.apiKey, env.timestamp, env.recvWindow, env.payload, env.signature]))),
+    clock() + PERSONAL_WINDOW_MS + 501,
+  )
+
+  function expireUnsent() {
+    const now = clock()
+    for (const [id, review] of reviews) if (review.expiresAt <= now) reviews.delete(id)
+    for (const [id, validation] of fresh) if (validation.at + PERSONAL_FRESH_MS <= now) fresh.delete(id)
+    for (const e of store.openExecutions()) {
+      if ((e.status === 'AUTHORIZED' || e.status === 'VALIDATING') && (store.proposal(e.proposalId)?.expiresAt ?? 0) <= now) {
+        save(e, { status: 'REJECTED', message: 'Review expired before submission' })
+      }
+    }
+  }
+
+  function makeReview(owner: string, snapshot: PersonalSnapshot) {
+    if (!snapshot.position) throw new HttpError(422, 'Open a small one-way BTCUSDT Testnet position first')
+    if (store.openExecutions().some(e => !terminal(e))) throw new HttpError(409, 'Resolve the previous execution in History first')
+    for (const [id] of reviews) {
+      const before = store.proposal(id)
+      if (before?.shortcutId === owner) {
+        closeProposal(store, before, 'SUPERSEDED', 'Replaced by a new review')
+        reviews.delete(id)
+      }
+    }
+    const id = randomUUID()
+    const review: PersonalReview = { id, orderLinkId: 'hl-' + randomBytes(16).toString('hex'), expiresAt: clock() + PERSONAL_REVIEW_MS,
+      snapshot: { ...snapshot, position: snapshot.position } }
+    const p = snapshot.position
+    const order = personalClose(review)
+    if (order.kind !== 'reduceOnlyMarketClose') throw bad()
+    store.transaction(() => {
+      store.saveAlert({
+        id, shortcutId: owner, version: 1, targetKey: p.symbol + ':0:' + p.epoch,
+        target: p.symbol, title: 'Personal Testnet close', actionType: 'CLOSE_POSITION', reason: 'Manual review',
+        matched: [], priority: 'NORMAL', simulated: false, delivery: { glasses: true, phone: true }, channels: ['glasses'],
+        status: 'Waiting for confirmation', createdAt: clock(),
+      })
+      store.saveProposal({
+        id, key: id, alertId: id, shortcutId: owner, version: 1, targetKey: p.symbol + ':0:' + p.epoch, epoch: p.epoch,
+        title: 'Personal Testnet close', detail: '', question: '', who: p.symbol, why: 'Manual review',
+        terms: { type: 'order', symbol: order.symbol, positionIdx: order.positionIdx, qty: order.qty, side: order.side,
+          reduceOnly: true, orderLinkId: order.orderLinkId },
+        status: 'PENDING', priority: 'NORMAL', simulated: false, createdAt: clock(), expiresAt: review.expiresAt,
+      })
+    })
+    reviews.set(id, review)
+    return review
+  }
+
+  async function read(t: Ticket, body: unknown, tokenDigest: string) {
+    if (t.used || t.at + ticketMs <= clock()) throw changed()
+    if (!Array.isArray(body) || body.length !== t.operations.length) throw bad()
+    const envs = t.operations.map((op, i) => authorizeEnvelope(body[i], op, t.keyDigest, t.at))
+    if (!consume(envs)) throw changed()
+    t.used = true
+    const at = clock()
+    try {
+      if (t.purpose === 'reconcile') {
+        const p = requireProposal(t.owner, t.proposalId)
+        const results = await Promise.allSettled(t.operations.map((op, i) => exchange(op, envs[i])))
+        if (journal.session(tokenDigest)?.keyDigest !== t.keyDigest) throw missing()
+        let e = store.executionByProposal(p.id)
+        if (!e) throw missing()
+        if (!terminal(e) && (e.status === 'ACKNOWLEDGED' || e.status === 'PARTIALLY_FILLED' || e.status === 'UNKNOWN')) {
+          const found = bestPersonalOrderEvidence(e, results.flatMap(result => result.status === 'fulfilled' ? [result.value] : []))
+          if (found) e = save(e, found)
+        }
+        return { receipt: receipt(p, e) }
+      }
+      const connect = t.purpose === 'connect'
+      if (connect) {
+        const metadata = await exchange({ kind: 'keyInfo' }, envs[0])
+        verifyPersonalKey(metadata, envs[0].apiKey, uid, clock())
+        if (tickets.get(t.id) !== t || journal.session(tokenDigest)?.owner !== t.owner) throw changed()
+        envs.shift()
+      }
+      const out = await Promise.all([
+        ...positionOps.map((op, i) => exchange(op, authorizeEnvelope(envs[i], op, t.keyDigest, t.at))),
+        exchange({ kind: 'instruments' }),
+      ])
+      const session = journal.session(tokenDigest)
+      if (session?.owner !== t.owner || (!connect && session.keyDigest !== t.keyDigest)) throw missing()
+      if (clock() - at >= PERSONAL_FRESH_MS || tickets.get(t.id) !== t) throw changed()
+      const snapshot: PersonalSnapshot = { account, observedAt: at, position: personalPosition(out[0], out[1], out[2]) }
+      if (t.purpose === 'connect') {
+        if (session.keyDigest || !journal.bind(t.owner, t.keyDigest)) throw new HttpError(409, 'The pilot account is already connected')
+        return { connection: snapshot }
+      }
+      if (t.purpose === 'review') return { review: makeReview(t.owner, snapshot) }
+      const p = requireProposal(t.owner, t.proposalId)
+      const card = reviews.get(p.id)
+      const e = store.executionByProposal(p.id)
+      if (!card || card.expiresAt <= clock() || e?.status !== 'VALIDATING' ||
+        !samePersonalPosition(card.snapshot, snapshot)) throw changed()
+      fresh.set(p.id, { at, keyDigest: t.keyDigest })
+      return { evidence: snapshot }
+    } catch (error) {
+      if (t.purpose === 'validate') {
+        const e = store.executionByProposal(t.proposalId!)
+        if (e?.status === 'VALIDATING') save(e, { status: 'REJECTED', message: 'Fresh position could not be verified' })
+      }
+      if (error instanceof HttpError) throw error
+      throw new HttpError(422, error instanceof PersonalBybitError ? error.message : 'Bybit Testnet read could not be verified')
+    }
+  }
+
+  async function submit(p: Proposal, keyDigest: string, raw: unknown) {
+    const e = store.executionByProposal(p.id)
+    if (!e) throw changed()
+    if (e.status !== 'VALIDATING') return { receipt: receipt(p, e) }
+    const check = fresh.get(p.id)
+    const review = reviews.get(p.id)
+    if (!check || !review || check.keyDigest !== keyDigest || check.at + PERSONAL_FRESH_MS <= clock() ||
+      review.expiresAt <= clock()) throw changed()
+    const operation = personalClose(review)
+    const env = authorizeEnvelope(raw, operation, keyDigest, check.at)
+    const submitting = store.transaction(() => {
+      if (!consume([env])) throw changed()
+      return save(e, { status: 'SUBMITTING' })
+    })
+    fresh.delete(p.id)
+    let result: Execution
+    try {
+      const ack = await exchange(operation, env)
+      if (!isBody(ack) || ack.orderLinkId !== review.orderLinkId || !validOrderId(ack.orderId)) throw new Error()
+      result = save(submitting, { status: 'ACKNOWLEDGED', orderId: ack.orderId })
+    } catch (error) {
+      // Only definitive exchange validation failures claim a rejection. A duplicate reference or transport failure needs readback.
+      const rejected = error instanceof PersonalBybitError && [10001, 10003, 10004, 10005, 10010, 110017].includes(error.code)
+      result = save(submitting, rejected ? { status: 'REJECTED', message: error.message } :
+        { status: 'UNKNOWN', message: 'Submission outcome unknown. Check Bybit and reconcile from History.' })
+    }
+    return { receipt: receipt(p, result) }
+  }
+
+  async function handle(route: string, tokenDigest: string, body: Body) {
+    expireUnsent()
+    if (route === 'POST session') {
+      fields(body)
+      if (++admissions > 10) throw new HttpError(429, 'Too many connection attempts')
+      const token = randomBytes(32).toString('base64url')
+      if (!journal.createSession(sha(token), randomUUID(), clock() + 120_000)) throw new HttpError(429, 'Personal relay is busy')
+      return { token }
+    }
+    const session = journal.session(tokenDigest)
+    if (!session) throw missing()
+    const { owner, keyDigest } = session
+    switch (route) {
+      case 'POST connect-ticket':
+        fields(body, 'apiKey')
+        if (keyDigest || typeof body.apiKey !== 'string' || !PERSONAL_KEY_ID.test(body.apiKey)) throw bad()
+        return issue({ owner, keyDigest: sha(body.apiKey), operations: [{ kind: 'keyInfo' }, ...positionOps], purpose: 'connect' })
+      case 'POST read': {
+        fields(body, 'ticket', 'envelopes')
+        const t = boundedId(body.ticket) && tickets.get(body.ticket)
+        if (!t || t.owner !== owner) throw missing()
+        if (t.purpose !== 'connect' && keyDigest !== t.keyDigest) throw missing()
+        return read(t, body.envelopes, tokenDigest)
+      }
+      case 'POST disconnect':
+        fields(body)
+        for (const e of store.openExecutions()) {
+          if (store.proposal(e.proposalId)?.shortcutId === owner && (e.status === 'AUTHORIZED' || e.status === 'VALIDATING')) {
+            save(e, { status: 'REJECTED', message: 'Signer disconnected before submission' })
+          }
+        }
+        journal.revoke(owner)
+        return {}
+    }
+    if (!keyDigest) throw missing()
+    switch (route) {
+      case 'GET history':
+        return { history: journal.history(owner).filter(p => p.status !== 'PENDING' || p.expiresAt <= clock()).map(p => receipt(p)) }
+      case 'POST review-ticket':
+        fields(body)
+        return issue({ owner, keyDigest, operations: [...positionOps], purpose: 'review' })
+      case 'POST reserve': {
+        fields(body, 'proposalId')
+        const p = requireProposal(owner, body.proposalId)
+        const existing = store.executionByProposal(p.id)
+        if (existing) return { receipt: receipt(p, existing) }
+        if (p.status !== 'PENDING' || !reviews.has(p.id) || p.expiresAt <= clock()) throw changed()
+        const e = store.transaction(() => {
+          if (store.openExecutions().some(other => !terminal(other))) throw new HttpError(409, 'Another execution is unresolved')
+          const e: Execution = { id: randomUUID(), proposalId: p.id, idempotencyKey: 'personal:' + p.id, status: 'VALIDATING',
+            message: '', terms: p.terms, filledQty: 0, avgPrice: 0, createdAt: clock(), updatedAt: clock() }
+          store.saveProposal({ ...p, status: 'AUTHORIZED' })
+          saveExecutionOutcome(store, e)
+          return e
+        })
+        const challenge = issue({ owner, keyDigest, operations: [...positionOps], purpose: 'validate', proposalId: p.id })
+        return { receipt: receipt(p, e), ...challenge }
+      }
+      case 'POST dismiss':
+      case 'POST abort': {
+        fields(body, 'proposalId')
+        const p = requireProposal(owner, body.proposalId)
+        const e = store.executionByProposal(p.id)
+        if (route === 'POST abort' && e?.status === 'VALIDATING') save(e, { status: 'REJECTED', message: 'Local confirmation ended before submission' })
+        closeProposal(store, p, 'DISMISSED', 'Dismissed · nothing sent')
+        fresh.delete(p.id)
+        reviews.delete(p.id)
+        return {}
+      }
+      case 'POST submit':
+        fields(body, 'proposalId', 'envelope')
+        return submit(requireProposal(owner, body.proposalId), keyDigest, body.envelope)
+      case 'POST reconcile-ticket': {
+        fields(body, 'proposalId')
+        const p = requireProposal(owner, body.proposalId)
+        const e = store.executionByProposal(p.id)
+        if (!e || p.terms.type !== 'order' || terminal(e) ||
+          (e.status !== 'ACKNOWLEDGED' && e.status !== 'PARTIALLY_FILLED' && e.status !== 'UNKNOWN')) throw changed()
+        const ref = { symbol: PERSONAL_SYMBOL, orderLinkId: p.terms.orderLinkId } as const
+        return issue({ owner, keyDigest, operations: [{ kind: 'orderByRef', ...ref }, { kind: 'orderHistory', ...ref }],
+          purpose: 'reconcile', proposalId: p.id })
+      }
+      default: throw missing()
+    }
+  }
+
+  return createServer({ requestTimeout: 10_000, headersTimeout: 6000, maxHeaderSize: 8192 }, async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store')
+    res.setHeader('Access-Control-Allow-Origin', '*')
+    res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type')
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS')
+    const path = req.url ?? ''
+    if (!path.startsWith(PERSONAL_PREFIX) || !/^[a-z-]+$/.test(path.slice(PERSONAL_PREFIX.length))) return send(res, 404, { error: 'Not found' })
+    if (req.method === 'OPTIONS') return send(res, 204)
+    try {
+      if (clock() - budgetSince >= 60_000) { budgetSince = clock(); admissions = 0; requests = 0 }
+      if (++requests > 180) throw new HttpError(429, 'Personal relay request budget exhausted')
+      const route = req.method + ' ' + path.slice(PERSONAL_PREFIX.length)
+      const token = req.headers.authorization?.match(/^Bearer (.+)$/)?.[1]
+      if (route !== 'POST session' && (!token || !isToken.test(token))) throw missing()
+      let body = {}
+      if (req.method === 'POST') {
+        if (req.headers['content-type'] !== 'application/json') throw bad()
+        const bytes = (await readBody(req, 8192)).toString('utf8')
+        try { body = JSON.parse(bytes) } catch { throw bad() }
+        // The plugin serializes compact JSON. Reject duplicate top-level or nested keys on the wire.
+        if (!isBody(body) || JSON.stringify(body) !== bytes) throw bad()
+      }
+      return send(res, 200, await handle(route, token ? sha(token) : '', body))
+    } catch (error) {
+      return send(res, error instanceof HttpError ? error.status : 500, {
+        error: error instanceof HttpError ? error.message : 'Personal relay failed',
+      })
+    }
+  })
+}

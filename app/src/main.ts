@@ -15,7 +15,7 @@ import {
 } from '@evenrealities/even_hub_sdk'
 import type { Candle, ExecutionStatus, Proposal, ServerState } from '../../server/src/types.ts'
 import type { Command } from '../../server/src/session.ts'
-import { CARD_SETTLE_MS, keepExpired, previewText, screen, rankPositions, clampFocus, type Layout, type Outcome, type RenderedAlert, type Screen } from './view.ts'
+import { CARD_SETTLE_MS, keepExpired, previewText, screen, personalScreen, rankPositions, clampFocus, type Layout, type Outcome, type RenderedAlert, type Screen } from './view.ts'
 import * as api from './api.ts'
 import { png, svg, chartPng, titlePng, type IconName } from './icons.ts'
 import { coin } from '../../server/src/format.ts'
@@ -23,7 +23,10 @@ import { startPhonePage } from './phone/index.ts'
 import { enableGlassesTest } from './phone/settings.ts'
 import { LIFECYCLE, createDedupe, exitStep, type Exit } from './lifecycle.ts'
 import { WearTracker } from './wear.ts'
+import { createPersonalClient, personalRequest } from './personal-client.ts'
+import { mountPersonalDirectPhone, mountPersonalPhone, personalStatus } from './personal-phone.ts'
 
+const personalMode = import.meta.env.MODE === 'personal'
 const POLL_MS = 1000
 const BRIDGE_TIMEOUT_MS = 10_000
 const SETTINGS_WAIT_MS = 1500 // how long the first request waits for the bridge's storage; a plain browser has none
@@ -224,11 +227,27 @@ function focusIndex(): number {
   const i = ranked.findIndex(p => posKey(p) === focusKey)
   return i >= 0 ? i : clampFocus(focus, ranked.length)
 }
-const current = () => screen(state, {
-  offline, voice: voiceText(), pausedMin: pausedMin(), focus: focusIndex(), detail: detailOpen, needToken, hints: api.hintsOn(), now: Date.now(),
-  outcome: outcome ?? undefined, review, pick, hide, cursor,
-  quiet: api.quietModeOn(), positionsOpen,
-})
+let personalHostVisible = true
+let personalWindowVisible = true
+let updatePersonalPhone = () => {}
+const personal = personalMode ? createPersonalClient({
+  request: personalRequest(api.DEFAULT_SERVER),
+  foreground: () => personalHostVisible && personalWindowVisible && !document.hidden && !quit,
+  changed: () => { updatePersonalPhone(); void draw() },
+}) : null
+const current = () => {
+  if (personal) {
+    const { review, snapshot, history, busy, message, lastProposalId } = personal.state
+    const receipt = history.find(row => row.proposalId === lastProposalId)
+    return personalScreen({ review, cursor, account: snapshot?.account,
+      status: busy ? 'Checking Testnet…' : receipt ? personalStatus(receipt) : message })
+  }
+  return screen(state, {
+    offline, voice: voiceText(), pausedMin: pausedMin(), focus: focusIndex(), detail: detailOpen, needToken, hints: api.hintsOn(), now: Date.now(),
+    outcome: outcome ?? undefined, review, pick, hide, cursor,
+    quiet: api.quietModeOn(), positionsOpen,
+  })
+}
 /** A new key needs a rebuild: another layout or card, and a rebuild is the only way to set the menu. */
 const pageKey = (sc: Screen) => `${sc.layout}:${sc.key}:${pausedMin() > 0 ? 'paused' : ''}${speakOn() ? '' : ':novoice'}`
 
@@ -249,7 +268,7 @@ function reportRenderedAlert(sc: Screen, want: Record<string, string>) {
 
 /** Tap then long press opens this menu (Even Hub docs, Contextual Menu). Labels stay under 16 characters, verbs first (Even Hub docs). */
 // Each close is a card to confirm, by tap or a spoken yes, like every other trade. Nothing here sends an order.
-const menu = (on: Layout) => new MenuContainerProperty({
+const menu = (on: Layout) => personal ? undefined : new MenuContainerProperty({
   menuItems: [
     ...(on === 'detail' || on === 'main' ? [new MenuItemProperty({ itemID: MENU_CLOSE, itemName: 'Close position' })] : []),
     ...(speakOn() && (on === 'main' || on === 'detail') ? [new MenuItemProperty({ itemID: MENU_SPEAK, itemName: 'Speak' })] : []),
@@ -294,7 +313,7 @@ function layout(sc: Screen, text: Record<string, string>) {
       new ImageContainerProperty({ xPosition: PNL_AT.x, yPosition: PNL_AT.y, width: PNL_AT.w, height: PNL_AT.h, containerID: PNL.id, containerName: PNL.name }),
       ...CHART.map(c => new ImageContainerProperty({ xPosition: CHART_AT.x + c.dx, yPosition: CHART_AT.y, width: CHART_SLICE, height: CHART_AT.h, containerID: c.id, containerName: c.name })),
     ] }),
-    menuObject: menu(sc.layout),
+    ...(!personal && { menuObject: menu(sc.layout) }),
   }
 }
 
@@ -661,7 +680,52 @@ async function onMenu(id?: number) {
   return draw()
 }
 
+type HubEvent = Parameters<Parameters<EvenAppBridge['onEvenHubEvent']>[0]>[0]
+
+async function onPersonalEvent(event: HubEvent) {
+  if (!personal || event.audioEvent || event.menuItemClickEvent) return
+  const types = [eventTypeOf(event.sysEvent), eventTypeOf(event.textEvent)]
+  const is = (type: OsEventTypeList) => types.includes(type)
+  const life = [...LIFECYCLE, OsEventTypeList.ABNORMAL_EXIT_EVENT].find(is)
+  if (life !== undefined) {
+    if (repeated(life, Date.now())) return
+    const { next, act } = exitStep(exiting, life)
+    exiting = next
+    personalHostVisible = life === OsEventTypeList.FOREGROUND_ENTER_EVENT || act === 'show'
+    quit = act === 'quit' || (quit && !personalHostVisible)
+    personal.invalidate()
+    if (act === 'ignore') return
+    if (personalHostVisible) { page = '-'; await draw() }
+    return
+  }
+  if (!personalHostVisible || !personalWindowVisible || document.hidden || quit || !wear.inUse) return
+  const sc = current()
+  if (!page || page !== pageKey(sc) || drawing || personal.state.busy || Date.now() - pageSince < CARD_SETTLE_MS) return
+  const card = personal.state.review
+  if (is(OsEventTypeList.DOUBLE_CLICK_EVENT)) {
+    if (card) return personal.choose(card, 'dismiss')
+    if (exiting !== 'none' || !bridge) return
+    exiting = 'asked'
+    personalHostVisible = false
+    personal.invalidate()
+    const asked = await call(() => bridge!.shutDownPageContainer(1)).catch(() => false)
+    if (!asked && exiting === 'asked') { exiting = 'none'; personalHostVisible = true }
+    return
+  }
+  if (!card || card.expiresAt <= personal.serverNow()) return
+  const swipe = is(OsEventTypeList.SCROLL_TOP_EVENT) ? 0 : is(OsEventTypeList.SCROLL_BOTTOM_EVENT) ? 1 : null
+  if (swipe !== null && Date.now() - lastSwipe >= SWIPE_GATE_MS) {
+    lastSwipe = Date.now()
+    cursor = { key: sc.key, at: swipe }
+    return draw()
+  }
+  if (is(OsEventTypeList.CLICK_EVENT) && Object.entries(boxText(sc)).every(([key, value]) => shown[key] === value)) {
+    return personal.choose(card, sc.at === 0 ? 'dismiss' : 'confirm')
+  }
+}
+
 async function onEvent(event: Parameters<Parameters<EvenAppBridge['onEvenHubEvent']>[0]>[0]) {
+  if (personal) return onPersonalEvent(event)
   wear.inUse = true // anything from the glasses means someone is using them
   if (event.audioEvent) {
     if (mic === 'starting' || mic === 'on') audio.push(event.audioEvent.audioPcm)
@@ -885,13 +949,14 @@ async function startGlasses() {
     ])
   } catch {
     $('glasses').textContent = 'Open in the Even app to use your glasses'
+    updatePersonalPhone()
     return
   }
   const b = bridge
   // Reads run together in one queue slot with one cap: a hung read must not keep the lens blank (~30 s on a bad hop).
   // Writes, later, each take their own slot.
   const stored = { getLocalStorage: (k: string) => b.getLocalStorage(k), setLocalStorage: (k: string, v: string) => call(() => b.setLocalStorage(k, v)) }
-  await call(() => api.loadSettings(stored)).catch(() => {}) // before the first request: the token lives here
+  if (!personal) await call(() => api.loadSettings(stored)).catch(() => {}) // before the first request: the token lives here
   settingsLoaded()
   const sc = current()
   shown = boxText(sc)
@@ -904,24 +969,48 @@ async function startGlasses() {
     page = pageKey(sc)
     pageSince = Date.now()
     if (sc.icon) await sendIcon(sc.icon)
-    enableGlassesTest() // only this WebView is on the glasses; a plain browser must not send the test there
+    if (!personal) enableGlassesTest() // only this WebView is on the glasses; a plain browser must not send the test there
   }
   // A refused host (a normal browser has no Flutter handler) stays quiet. page '' makes draw skip the bridge,
   // so it does not rebuild once a second for the rest of the session.
   $('glasses').textContent = result === 0 ? 'Glasses connected' : result === null ? 'Glasses not answering' : `Glasses not connected (code ${result})`
-  api.countLaunch() // after the start-up page and its images: a storage write next to them can drop the link
+  if (!personal) api.countLaunch() // after the start-up page and its images: a storage write next to them can drop the link
   bridge.onEvenHubEvent(e => void onEvent(e))
   const status = (await call(() => b.getDeviceInfo()).catch(() => null))?.status
   if (status) wear.update(status)
+  updatePersonalPhone()
   bridge.onDeviceStatusChanged(s => {
+    if (personal) {
+      if (!wear.update(s)) personal.invalidate()
+      updatePersonalPhone()
+      return
+    }
     const was = wear.inUse
     if (wear.update(s) && !was) void poll() // just put on: fresh numbers now, not on the next tick
   })
 }
 
-document.addEventListener('visibilitychange', () => { if (document.hidden) void interruptVoice() })
-window.addEventListener('pagehide', () => void interruptVoice())
-startPhonePage({ root: $('phone'), settingsReady, onConnect: () => void poll(true) })
-void startGlasses()
-void poll()
-setInterval(() => void poll(), POLL_MS)
+if (import.meta.env.MODE === 'personal-direct') {
+  mountPersonalDirectPhone($('phone'))
+} else if (personal) {
+  document.addEventListener('visibilitychange', () => { if (document.hidden) personal.invalidate() })
+  window.addEventListener('pagehide', () => personal.invalidate())
+  window.addEventListener('blur', () => { personalWindowVisible = false; personal.invalidate() })
+  window.addEventListener('focus', () => { personalWindowVisible = true })
+  updatePersonalPhone = mountPersonalPhone($('phone'), personal, () => !!page && page !== '-' && wear.inUse && !quit)
+  void startGlasses()
+  setInterval(() => {
+    if (personal.state.review && personal.state.review.expiresAt <= personal.serverNow()) personal.invalidate()
+    if (!document.hidden && !quit) void draw()
+  }, POLL_MS)
+  setInterval(() => {
+    if (personal.state.history.some(row => !row.terminal)) void personal.checkHistory()
+  }, 5000)
+} else {
+  document.addEventListener('visibilitychange', () => { if (document.hidden) void interruptVoice() })
+  window.addEventListener('pagehide', () => void interruptVoice())
+  startPhonePage({ root: $('phone'), settingsReady, onConnect: () => void poll(true) })
+  void startGlasses()
+  void poll()
+  setInterval(() => void poll(), POLL_MS)
+}

@@ -18,7 +18,7 @@ const API_KEY_TTL_MS = 60_000
 const GLASSES_TEST_MS = 90_000
 const GLASSES_TEST_RESULT_MS = 30_000
 
-class HttpError extends Error {
+export class HttpError extends Error {
   status: number
   constructor(status: number, message: string) {
     super(message)
@@ -26,7 +26,7 @@ class HttpError extends Error {
   }
 }
 
-function send(res: ServerResponse, status: number, body?: unknown) {
+export function send(res: ServerResponse, status: number, body?: unknown) {
   res.writeHead(status, body === undefined ? {} : { 'Content-Type': 'application/json' })
   res.end(body === undefined ? undefined : JSON.stringify(body))
 }
@@ -38,7 +38,7 @@ function authorized(header: string | undefined, token: string): boolean {
 }
 
 /** Reads the body. Over the limit the rest is drained and discarded so the client still gets the 413. */
-function readBody(req: IncomingMessage, max: number): Promise<Buffer> {
+export function readBody(req: IncomingMessage, max: number): Promise<Buffer> {
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = []
     let size = 0
