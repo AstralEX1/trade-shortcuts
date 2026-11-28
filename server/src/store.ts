@@ -9,6 +9,7 @@ import { randomBytes } from 'node:crypto'
 import { TEMPLATES, VOICE_SEEDS, type Draft, type ShortcutRule } from './registry.ts'
 import { normalizeLegacyAction, validateShortcut, type Issue } from './validate.ts'
 import type { TriggerState } from './engine.ts'
+import type { HybridMode } from '../../shared/personal-wire.ts'
 import {
   DEFAULT_SETTINGS,
   type AlertRecord, type Execution, type ExecutionStatus, type Proposal, type Settings,
@@ -82,8 +83,8 @@ export interface Store {
   alert(id: string): AlertRecord | null
   /** Newest first. With beforeId, continue within the same timestamp. Default limit 50. */
   history(before?: number, limit?: number, beforeId?: string): AlertRecord[]
-  /** createdAt > after, oldest first. */
-  alertsAfter(after: number, limit?: number): AlertRecord[]
+  /** Phone alerts, oldest first. afterId continues within one timestamp. */
+  alertsAfter(after: number, limit?: number, afterId?: string): AlertRecord[]
   saveProposal(p: Proposal): void
   proposal(id: string): Proposal | null
   latestProposalForAlert(alertId: string): Proposal | null
@@ -291,8 +292,13 @@ export function createStore(path: string, clock: () => number = Date.now) {
          AND (created_at < ? OR rowid < (SELECT rowid FROM alerts WHERE account_id = ? AND created_at = ? AND id = ?))
        ORDER BY created_at DESC, rowid DESC LIMIT ?`,
       ACCOUNT, before, before, ACCOUNT, before, beforeId ?? null, limit),
-    alertsAfter: (after, limit = 50) => many<AlertRecord>(
-      'SELECT json FROM alerts WHERE account_id = ? AND created_at > ? ORDER BY created_at, rowid LIMIT ?', ACCOUNT, after, limit),
+    alertsAfter: (after, limit = 50, afterId) => many<AlertRecord>(
+      `SELECT json FROM alerts
+       WHERE account_id = ? AND created_at >= ?
+         AND (created_at > ? OR rowid > (SELECT rowid FROM alerts WHERE account_id = ? AND created_at = ? AND id = ?))
+         AND json_extract(json, '$.delivery.phone') = 1
+       ORDER BY created_at, rowid LIMIT ?`,
+      ACCOUNT, after, after, ACCOUNT, after, afterId ?? null, limit),
 
     saveProposal: p => store.transaction(() => {
       const prev = get('SELECT status FROM proposals WHERE id = ?', p.id)
@@ -361,41 +367,67 @@ export function createStore(path: string, clock: () => number = Date.now) {
     }
   })
   return Object.assign(store, {
-    openPersonalJournal(uid: string) {
-      db.exec(`CREATE TABLE IF NOT EXISTS personal_sessions (
-        digest TEXT PRIMARY KEY, owner TEXT UNIQUE NOT NULL, expires_at INTEGER NOT NULL, key_digest TEXT);
-        CREATE TABLE IF NOT EXISTS personal_replay (digest TEXT PRIMARY KEY, expires_at INTEGER NOT NULL);`)
+    openPersonalJournal(uid?: string) {
+      const policy = uid ?? 'multiple-verified-accounts'
       store.transaction(() => {
         const bound = get('SELECT value FROM meta WHERE key = ?', 'personal_uid')
-        if (bound && bound.value !== uid) throw new Error('Personal journal belongs to another account')
+        if (bound && bound.value !== policy) throw new Error('Testnet journal belongs to another policy')
+        const version = get('SELECT value FROM meta WHERE key = ?', 'hybrid_session_schema')
+        if (bound && version?.value !== '2') throw new Error('Hybrid sessions require a fresh pilot database')
         if (!bound && (get('SELECT 1 FROM proposals LIMIT 1') || get('SELECT 1 FROM shortcuts LIMIT 1') ||
           get('SELECT 1 FROM alerts LIMIT 1') || get('SELECT 1 FROM executions LIMIT 1'))) {
           throw new Error('Personal Testnet requires a separate database')
         }
-        run('INSERT OR IGNORE INTO meta VALUES (?, ?)', 'personal_uid', uid)
+        db.exec(`CREATE TABLE IF NOT EXISTS personal_sessions (
+          digest TEXT PRIMARY KEY, resume_digest TEXT UNIQUE NOT NULL, owner TEXT UNIQUE NOT NULL, mode TEXT NOT NULL,
+          generation INTEGER NOT NULL, expires_at INTEGER NOT NULL, account_id TEXT, key_digest TEXT);
+          CREATE TABLE IF NOT EXISTS personal_replay (digest TEXT PRIMARY KEY, expires_at INTEGER NOT NULL);`)
+        run('INSERT OR IGNORE INTO meta VALUES (?, ?)', 'personal_uid', policy)
+        run('INSERT OR IGNORE INTO meta VALUES (?, ?)', 'hybrid_session_schema', '2')
       })
       return {
-        createSession(digest: string, owner: string, expiresAt: number) {
+        createSession(digest: string, resumeDigest: string, owner: string, mode: HybridMode) {
           return store.transaction(() => {
-            run('DELETE FROM personal_sessions WHERE expires_at <= ?', clock())
+            const now = clock()
+            run('DELETE FROM personal_sessions WHERE expires_at <= ?', now)
             const active = get('SELECT count(*) AS total FROM personal_sessions')
-            if (Number(active?.total) >= 16) return false
-            run('INSERT INTO personal_sessions VALUES (?, ?, ?, NULL)', digest, owner, expiresAt)
-            return true
+            if (Number(active?.total) >= 16) return null
+            const expiresAt = now + 120_000
+            run('INSERT INTO personal_sessions VALUES (?, ?, ?, ?, 1, ?, NULL, NULL)', digest, resumeDigest, owner, mode, expiresAt)
+            return { generation: 1, expiresAt, mode }
           })
         },
         session(digest: string) {
-          const row = get('SELECT owner, key_digest FROM personal_sessions WHERE digest = ? AND expires_at > ?', digest, clock())
-          return row ? { owner: String(row.owner), keyDigest: row.key_digest === null ? null : String(row.key_digest) } : null
+          const row = get('SELECT * FROM personal_sessions WHERE digest = ? AND expires_at > ?', digest, clock())
+          return row ? { owner: String(row.owner), keyDigest: row.key_digest as string | null, accountId: row.account_id as string | null,
+            mode: row.mode as HybridMode, generation: Number(row.generation), expiresAt: Number(row.expires_at) } : null
+        },
+        resume(resumeDigest: string, digest: string, replacement: string) {
+          return store.transaction(() => {
+            const now = clock()
+            const row = get('SELECT * FROM personal_sessions WHERE resume_digest = ? AND expires_at > ?', resumeDigest, now)
+            if (!row) return null
+            const expiresAt = Math.min(Number(row.expires_at), now + 120_000)
+            const generation = Number(row.generation) + 1
+            run('UPDATE personal_sessions SET digest = ?, resume_digest = ?, generation = ?, expires_at = ?, key_digest = NULL WHERE owner = ?',
+              digest, replacement, generation, expiresAt, String(row.owner))
+            return { owner: String(row.owner), generation, expiresAt, mode: row.mode as HybridMode }
+          })
         },
         ownerActive(owner: string) {
           return !!get('SELECT 1 FROM personal_sessions WHERE owner = ? AND expires_at > ?', owner, clock())
         },
-        bind(owner: string, keyDigest: string) {
+        personalSigner(accountId: string) {
+          const row = get("SELECT owner FROM personal_sessions WHERE mode = 'personal' AND account_id = ? AND expires_at > ?", accountId, clock())
+          return row ? String(row.owner) : null
+        },
+        bind(owner: string, generation: number, accountId: string, keyDigest: string, mode: HybridMode) {
           return store.transaction(() => {
-            if (get('SELECT 1 FROM personal_sessions WHERE owner != ? AND expires_at > ? AND key_digest IS NOT NULL', owner, clock())) return false
-            const result = db.prepare('UPDATE personal_sessions SET key_digest = ?, expires_at = ? WHERE owner = ? AND expires_at > ? AND key_digest IS NULL')
-              .run(keyDigest, clock() + 2 * 60 * 60_000, owner, clock())
+            const now = clock()
+            if (mode === 'personal' && get('SELECT 1 FROM personal_sessions WHERE owner != ? AND account_id = ? AND expires_at > ?', owner, accountId, now)) return false
+            const result = db.prepare(`UPDATE personal_sessions SET key_digest = ?, account_id = ?, expires_at = ?
+              WHERE owner = ? AND generation = ? AND mode = ? AND expires_at > ? AND key_digest IS NULL AND (account_id IS NULL OR account_id = ?)`)
+              .run(keyDigest, accountId, now + 2 * 60 * 60_000, owner, generation, mode, now, accountId)
             return result.changes === 1
           })
         },

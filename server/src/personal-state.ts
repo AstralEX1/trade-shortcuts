@@ -1,3 +1,4 @@
+import { isIPv4 } from 'node:net'
 import {
   PERSONAL_SYMBOL, personalDecimal, validPersonalPosition, type PersonalPosition,
 } from '../../shared/personal-wire.ts'
@@ -7,18 +8,34 @@ import type { Execution } from './types.ts'
 const object = (value: unknown): Record<string, unknown> =>
   value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {}
 
-export function verifyPersonalKey(body: unknown, key: string, uid: string, now: number) {
+function ipProblem(value: unknown, relayIp: string | undefined): boolean {
+  if (relayIp !== undefined && !isIPv4(relayIp)) return true
+  if (value === undefined) return false // The successful signed read establishes reachability from this relay.
+  if (!Array.isArray(value)) return true
+  if (value.length === 0 || (value.length === 1 && value[0] === '*')) return false
+  return !value.every(ip => typeof ip === 'string' && isIPv4(ip)) || (relayIp !== undefined && !value.includes(relayIp))
+}
+
+export function verifyPersonalKey(body: unknown, key: string, allowedUid: string | undefined, now: number, relayIp?: string, allowReadOnly = false) {
   const info = object(body)
+  const uid = typeof info.userID === 'string' || Number.isSafeInteger(info.userID) ? String(info.userID) : ''
   const grants = object(info.permissions)
   const contract = grants.ContractTrade
+  const ips = info.ips
+  const badIp = ipProblem(ips, relayIp)
+  const readOnly = info.readOnly === 1
+  const contractOk = Array.isArray(contract) && (readOnly ? allowReadOnly && contract.length === 1 && contract.includes('Position') :
+    contract.length === 2 && contract.includes('Order') && contract.includes('Position'))
   const expires = typeof info.expiredAt === 'string' ? Date.parse(info.expiredAt) : NaN
-  if (info.apiKey !== key || String(info.userID) !== uid || (typeof info.userID === 'number' && !Number.isSafeInteger(info.userID)) ||
-    info.readOnly !== 0 || info.type !== 1 || info.isFixApi === true || !!info.rsaPublicKey || !Number.isFinite(expires) ||
-    (expires !== 0 && expires <= now) || !Array.isArray(contract) || contract.length !== 2 ||
-    !contract.includes('Order') || !contract.includes('Position') ||
+  if (info.apiKey !== key || !/^[1-9][0-9]{3,19}$/.test(uid) || (allowedUid !== undefined && uid !== allowedUid) ||
+    (info.readOnly !== 0 && !(allowReadOnly && readOnly)) || info.type !== 1 || (info.isFixApi !== undefined && info.isFixApi !== false) || (info.rsaPublicKey !== undefined && info.rsaPublicKey !== '') ||
+    badIp || !Number.isFinite(expires) ||
+    (expires !== 0 && expires <= now) || !contractOk ||
     Object.entries(grants).some(([kind, values]) => !Array.isArray(values) || (kind !== 'ContractTrade' && values.length > 0))) {
-    throw new HttpError(422, 'Expected the pilot UID and a Testnet HMAC key with only Contract Order and Position permissions')
+    throw new HttpError(422, badIp ? 'Use a Testnet key without IP restrictions or allow the relay IPv4 address in its Bybit IP allowlist' :
+      'Use a Testnet HMAC key with only Contract Order and Position permissions')
   }
+  return uid
 }
 
 export function personalPosition(account: unknown, positions: unknown, instruments: unknown): PersonalPosition | null {

@@ -59,7 +59,7 @@ The phone and the glasses talk to one rule server. It polls prices and positions
 
 <img src="assets/architecture.png" width="880" alt="Even G2 connects to the phone app over BLE. The app calls the rule server over HTTP. The server uses Bybit V5 or the demo exchange.">
 
-Exchange keys stay on the server. The app holds no funds. Bybit is Demo and Testnet only.
+The legacy adapter holds its exchange key on the server and supports Bybit Demo Trading and Testnet. The app holds no funds.
 
 ```
 app/src/
@@ -107,19 +107,19 @@ With voice on, choose **Speak** and say “close” or “закрой” for th
 
 Trade Shortcuts is an **Even Hub Plugin**. The phone runs the plugin and interprets G2/R1 input. Trade Shortcuts Cloud watches the market and evaluates the trader’s rules. Only the trader can authorize a specific proposed action in the official plugin.
 
-**Status:** design for the next Testnet build. The current exchange adapter signs on the server with one account per process. The current judge walkthrough and desktop simulator exercise paper positions. The two connection buttons below are planned.
+**Status as of 29 November 2026.** The local Hybrid pilot provides both connection choices. Personal supports one manually reviewed, locally signed BTCUSDT reduce-only close. Try Demo opens the shared Testnet account in read-only mode. Cloud rule monitoring and capped Demo orders are planned for Phase 3. Installed iOS, Android and physical G2/R1 verification is pending. The published judge walkthrough uses paper positions. [Run the Phase 2 pilot](docs/hybrid-lite-plan.md#run-the-phase-2-pilot-locally)
 
 ![Target architecture showing local Personal signing, the shared Demo signer and Cloud reconciliation](assets/hybrid-lite.svg)
 
 | Experience | What the trader does | Where the credential and data go |
 | --- | --- | --- |
 | **Connect Bybit Testnet** | Enter one Testnet API key and secret. Review a proposal on G2 and confirm or dismiss it. | The phone holds the secret. Cloud receives the key identifier, short-lived signatures and private account data. The phone checks the displayed terms before signing a write. |
-| **Try Demo** | Start a session without credentials. Confirm a real Testnet action on G2 and check the result in History. | Cloud signs with our Testnet key. The pilot assumes one judge using our Testnet balance and positions. Each session has its own rules, proposals and History. |
+| **Try Demo** | Join without credentials and view the shared account snapshot. Phase 3 adds a capped Testnet action on G2 and its receipt. | Cloud signs with our Testnet key. The pilot assumes one judge using our Testnet balance and positions. Each session has its own rules, proposals and History. |
 | **Browser demo today** | Open the liquidation scenario and confirm a paper close. | The exchange and display are simulated in the browser. |
 
 For testing today, use the [browser scenario](https://tradeshortcuts.xyz/sandbox/#liquidation) or the [published judge guide](https://github.com/AstralEX1/trade-shortcuts/blob/main/docs/judge-testing.md) for local QR, simulator and invitation-only Beta. The Beta channel determines the available build.
 
-The official Hybrid Lite build will connect to Cloud automatically. Personal monitoring pauses when the phone cannot sign fresh private reads. Public prices can continue updating. History distinguishes fills, partial fills and unresolved submissions. Try Demo uses Bybit **Testnet**, a separate environment from Bybit Demo Trading.
+The Hybrid pilot embeds the Cloud address and establishes the session automatically. Personal monitoring pauses when the phone cannot sign fresh private reads. Public prices can continue updating. History distinguishes fills, partial fills and unresolved submissions. Try Demo uses Bybit **Testnet**, a separate environment from Bybit Demo Trading.
 
 Mainnet stays blocked. A future **Hybrid Full** design can add a separate read-only credential for continuous private monitoring. Trading authority stays on the phone. [Architecture and trust boundaries](docs/hybrid-lite.md) · [Implementation plan and device checklist](docs/hybrid-lite-plan.md)
 

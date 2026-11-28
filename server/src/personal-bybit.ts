@@ -15,19 +15,23 @@ for (const [prefix, bits] of [
   ['198.51.100.0', 24], ['203.0.113.0', 24], ['224.0.0.0', 3],
 ] as const) nonPublic.addSubnet(prefix, bits)
 
-export type PersonalRequest = { url: URL; method: 'GET' | 'POST'; body?: string; headers: Record<string, string>; expiresAt?: number }
+export type PersonalRequest = { url: URL; method: 'GET' | 'POST'; body?: string; headers: Record<string, string>; expiresAt?: number; canSend?: () => boolean }
+
+export class PersonalRequestNotSent extends Error {
+  constructor() { super('Authorization ended before transmission'); this.name = 'PersonalRequestNotSent' }
+}
 
 export function endPersonalRequest(
   req: { end(body?: string): unknown; destroy(error: Error): unknown },
-  body: string | undefined, expiresAt: number | undefined, signal: AbortSignal, now = Date.now,
+  body: string | undefined, expiresAt: number | undefined, signal: AbortSignal, now = Date.now, canSend?: () => boolean,
 ) {
-  if (signal.aborted || (expiresAt !== undefined && now() >= expiresAt)) req.destroy(new Error(UNAVAILABLE))
+  if (signal.aborted || (canSend && !canSend()) || (expiresAt !== undefined && now() >= expiresAt)) req.destroy(new PersonalRequestNotSent())
   else req.end(body)
 }
 
 async function transmitBybit(o: PersonalRequest): Promise<Response> {
   const remaining = o.expiresAt === undefined ? 4000 : o.expiresAt - Date.now()
-  if (remaining <= 0) throw new Error(UNAVAILABLE)
+  if (remaining <= 0) throw new PersonalRequestNotSent()
   const signal = AbortSignal.timeout(Math.min(remaining, 4000))
   // Resolve through the system resolver once and pin the public IPv4 address for this request.
   // TLS continues to validate the fixed Bybit hostname.
@@ -58,7 +62,7 @@ async function transmitBybit(o: PersonalRequest): Promise<Response> {
     })
     req.on('error', reject)
     req.on('socket', socket => {
-      socket.once('secureConnect', () => endPersonalRequest(req, o.body, o.expiresAt, signal))
+      socket.once('secureConnect', () => endPersonalRequest(req, o.body, o.expiresAt, signal, Date.now, o.canSend))
     })
   })
 }
@@ -73,7 +77,7 @@ export class PersonalBybitError extends Error {
 
 export function createPersonalBybit(transmit: (request: PersonalRequest) => Promise<Response> = transmitBybit) {
   let blockedUntil = 0
-  return async (op: PersonalOperation, env?: PersonalEnvelope, deadline = Infinity): Promise<unknown> => {
+  return async (op: PersonalOperation, env?: PersonalEnvelope, deadline = Infinity, canSend?: () => boolean): Promise<unknown> => {
     if (op.kind !== 'instruments' && !env) throw new Error(UNAVAILABLE)
     if (Date.now() < blockedUntil) throw new Error(UNAVAILABLE)
     const { path, method, payload } = encodeOperation(op)
@@ -89,7 +93,7 @@ export function createPersonalBybit(transmit: (request: PersonalRequest) => Prom
     try {
       const res = await transmit({
         url: new URL(path + (method === 'GET' && bytes ? '?' + bytes : ''), ORIGIN),
-        method, headers, ...(method === 'POST' && { body: bytes }),
+        method, headers, canSend, ...(method === 'POST' && { body: bytes }),
         ...(env && { expiresAt: Math.min(deadline, env.timestamp + env.recvWindow) }),
       })
       if (res.status === 403) blockedUntil = Date.now() + 10 * 60_000
@@ -101,7 +105,7 @@ export function createPersonalBybit(transmit: (request: PersonalRequest) => Prom
       if (data.retCode !== 0) throw new PersonalBybitError(data.retCode as number)
       return data.result
     } catch (error) {
-      if (error instanceof PersonalBybitError) throw error
+      if (error instanceof PersonalBybitError || error instanceof PersonalRequestNotSent) throw error
       throw new Error(UNAVAILABLE)
     }
   }

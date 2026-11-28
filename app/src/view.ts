@@ -366,8 +366,12 @@ function detail(p: Position, at: number, total: number, v: View): Screen {
 const TAP: Record<Choice, string> = { dismiss: 'tap: dismiss', confirm: 'tap: confirm', ok: 'tap: OK', review: 'tap: review', close: 'tap: close', pick: 'tap: pick', 'ack-glasses-test': 'tap: OK' }
 
 export function personalScreen(o: {
-  review: PersonalReview | null; cursor: View['cursor']; account?: string; status: string
+  review: PersonalReview | null; cursor: View['cursor']; account?: string; status: string; mode?: 'personal' | 'demo' | null
 }): Screen {
+  if (o.mode === 'demo') return {
+    layout: 'quiet', key: 'demo', text: { top: 'Shared Testnet account', risk: 'Read-only preview' },
+    tone: { ...TONE }, icon: '', choices: [], at: 0, card: null,
+  }
   const card = o.review
   if (!card) return {
     layout: 'quiet', key: 'personal', text: { top: o.account ? `Personal Testnet ${o.account}` : 'Personal Testnet',

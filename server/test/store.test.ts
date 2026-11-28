@@ -303,6 +303,9 @@ test('history pages newest first; alertsAfter reads oldest first; saveAlert upse
   assert.equal(s.history().length, 5)
   assert.equal(s.alert('a3')!.status, 'Dismissed on Even G2')
   assert.equal(s.alert('nope'), null)
+  s.saveAlert({ ...alertRec('glasses-only', 'sc_1', 6), delivery: { glasses: true, phone: false } })
+  s.saveAlert(alertRec('phone', 'sc_1', 7))
+  assert.deepEqual(ids(s.alertsAfter(5, 1)), ['phone'])
 })
 
 test('a throw rolls the whole transaction back, nested calls included', () => {
@@ -379,4 +382,24 @@ test('settings: defaults until saved; validateSettings bounds', () => {
   bad({ notifications: { glasses: true, app: 'yes' } }, /In-app notifications must be on or off/)
   bad({ notifications: null }, /Notifications must be an object/)
   assert.throws(() => validateSettings([]), /Settings must be an object/)
+})
+
+test('a Hybrid bootstrap refuses a populated legacy store before adding lease tables', async t => {
+  const { DatabaseSync } = await import('node:sqlite')
+  const { mkdtempSync, rmSync } = await import('node:fs')
+  const { tmpdir } = await import('node:os')
+  const { join } = await import('node:path')
+  const dir = mkdtempSync(join(tmpdir(), 'hybrid-legacy-'))
+  const path = join(dir, 'legacy.db')
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const store = createStore(path)
+  try {
+    assert.equal(store.createShortcut(draft()).ok, true)
+    assert.throws(() => store.openPersonalJournal(), /separate database/)
+    assert.equal(store.listShortcuts().length, 1)
+  } finally { store.close() }
+  const db = new DatabaseSync(path, { readOnly: true })
+  try {
+    assert.deepEqual(db.prepare("SELECT name FROM sqlite_master WHERE name LIKE 'personal_%'").all(), [])
+  } finally { db.close() }
 })

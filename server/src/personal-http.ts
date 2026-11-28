@@ -3,19 +3,20 @@ import { createServer } from 'node:http'
 import {
   PERSONAL_FRESH_MS, PERSONAL_KEY_ID, PERSONAL_ORDER_REF, PERSONAL_PREFIX, PERSONAL_REVIEW_MS, PERSONAL_SYMBOL, PERSONAL_WINDOW_MS,
   encodeOperation, personalClose, samePersonalPosition,
-  type PersonalEnvelope, type PersonalOperation, type PersonalReceipt, type PersonalReview, type PersonalSnapshot,
+  OWNER_API_PREFIX, type PersonalEnvelope, type PersonalOperation, type PersonalReceipt, type PersonalReview, type PersonalSnapshot,
 } from '../../shared/personal-wire.ts'
 import { closeProposal, saveExecutionOutcome } from './execute.ts'
 import { HttpError, readBody, send } from './http.ts'
-import { createPersonalBybit, PersonalBybitError, type PersonalRequest } from './personal-bybit.ts'
+import { createPersonalBybit, PersonalBybitError, PersonalRequestNotSent, type PersonalRequest } from './personal-bybit.ts'
 import { bestPersonalOrderEvidence, personalPosition, validOrderId, verifyPersonalKey } from './personal-state.ts'
+import { ownerApi } from './owner-api.ts'
 import type { createStore } from './store.ts'
 import type { Execution, Proposal } from './types.ts'
 
 type Body = Record<string, unknown>
 type Ticket = {
   id: string; owner: string; keyDigest: string; at: number; operations: PersonalOperation[]
-  purpose: 'connect' | 'review' | 'validate' | 'reconcile' | 'recover'; proposalId?: string; used?: boolean
+  purpose: 'connect' | 'review' | 'validate' | 'reconcile' | 'recover'; proposalId?: string; used?: boolean; replace?: boolean
 }
 const sha = (s: string) => createHash('sha256').update(s).digest('hex')
 const isToken = /^[A-Za-z0-9_-]{43}$/
@@ -39,20 +40,26 @@ function reconciliationOps(orderLinkId: string): PersonalOperation[] {
 }
 
 export function createPersonalServer(o: {
-  store: ReturnType<typeof createStore>; uid: string; clock?: () => number
+  store: ReturnType<typeof createStore>; uid?: string; clock?: () => number
+  demoSnapshot?: () => Promise<PersonalSnapshot>
+  ownerStore?: (owner: string) => ReturnType<typeof createStore>
+  relayIp?: string
   transmit?: (request: PersonalRequest) => Promise<Response>
 }) {
   const { store, uid, clock = Date.now } = o
-  if (!/^[1-9][0-9]{3,19}$/.test(uid)) throw new Error('Set the pilot Testnet UID')
+  if (uid !== undefined && !/^[1-9][0-9]{3,19}$/.test(uid)) throw new Error('Set the pilot Testnet UID')
   const journal = store.openPersonalJournal(uid)
   const exchange = createPersonalBybit(o.transmit)
-  const account = '…' + uid.slice(-4)
+  const owners = new Map<string, ReturnType<typeof ownerApi>>()
+  const ipAdmissions = new Map<string, number>()
   const tickets = new Map<string, Ticket>()
   const reviews = new Map<string, PersonalReview>()
   const fresh = new Map<string, { at: number; keyDigest: string }>()
   let budgetSince = clock()
   let admissions = 0
   let requests = 0
+  let demoRead: Promise<PersonalSnapshot> | undefined
+  let nextDemoRead = 0
 
   function save(e: Execution, patch: Partial<Execution>) {
     const next = { ...e, ...patch, updatedAt: clock() }
@@ -125,9 +132,9 @@ export function createPersonalServer(o: {
     }
   }
 
-  function makeReview(owner: string, snapshot: PersonalSnapshot) {
+  function makeReview(owner: string, accountId: string, snapshot: PersonalSnapshot) {
     if (!snapshot.position) throw new HttpError(422, 'Open a small one-way BTCUSDT Testnet position first')
-    if (store.openExecutions().some(e => !terminal(e))) throw new HttpError(409, 'Resolve the previous execution in History first')
+    if (store.openExecutions().some(e => e.exchangeAccountId === accountId && !terminal(e))) throw new HttpError(409, 'Resolve the previous execution in History first')
     for (const [id] of reviews) {
       const before = store.proposal(id)
       if (before?.shortcutId === owner) {
@@ -149,7 +156,7 @@ export function createPersonalServer(o: {
         status: 'Waiting for confirmation', createdAt: clock(),
       })
       store.saveProposal({
-        id, key: id, alertId: id, shortcutId: owner, version: 1, targetKey: p.symbol + ':0:' + p.epoch, epoch: p.epoch,
+        id, exchangeAccountId: accountId, key: id, alertId: id, shortcutId: owner, version: 1, targetKey: p.symbol + ':0:' + p.epoch, epoch: p.epoch,
         title: 'Personal Testnet close', detail: '', question: '', who: p.symbol, why: 'Manual review',
         terms: { type: 'order', symbol: order.symbol, positionIdx: order.positionIdx, qty: order.qty, side: order.side,
           reduceOnly: true, orderLinkId: order.orderLinkId },
@@ -183,10 +190,15 @@ export function createPersonalServer(o: {
         return recovering ? { recovered: terminal(e) } : { receipt: receipt(p, e) }
       }
       const connect = t.purpose === 'connect'
+      let verifiedUid: string | undefined
       if (connect) {
         const metadata = await exchange({ kind: 'keyInfo' }, envs[0])
-        verifyPersonalKey(metadata, envs[0].apiKey, uid, clock())
-        if (tickets.get(t.id) !== t || journal.session(tokenDigest)?.owner !== t.owner) throw changed()
+        verifiedUid = verifyPersonalKey(metadata, envs[0].apiKey, uid, clock(), o.relayIp)
+        const bound = journal.session(tokenDigest)
+        if (tickets.get(t.id) !== t || bound?.owner !== t.owner) throw changed()
+        if (bound.accountId && bound.accountId !== 'testnet:' + verifiedUid) {
+          throw new HttpError(409, 'Disconnect before switching Testnet accounts')
+        }
         envs.shift()
       }
       const out = await Promise.all([
@@ -196,12 +208,23 @@ export function createPersonalServer(o: {
       const session = journal.session(tokenDigest)
       if (session?.owner !== t.owner || (!connect && session.keyDigest !== t.keyDigest)) throw missing()
       if (clock() - at >= PERSONAL_FRESH_MS || tickets.get(t.id) !== t) throw changed()
-      const snapshot: PersonalSnapshot = { account, observedAt: at, position: personalPosition(out[0], out[1], out[2]) }
+      const accountId = verifiedUid ? 'testnet:' + verifiedUid : session.accountId
+      if (!accountId) throw missing()
+      const snapshot: PersonalSnapshot = { account: '…' + accountId.slice(-4), observedAt: at, position: personalPosition(out[0], out[1], out[2]) }
       if (t.purpose === 'connect') {
-        if (session.keyDigest || !journal.bind(t.owner, t.keyDigest)) throw new HttpError(409, 'The pilot account is already connected')
+        store.transaction(() => {
+          const previous = journal.personalSigner(accountId)
+          if (previous && previous !== t.owner && t.replace) {
+            disarm(previous)
+            journal.revoke(previous)
+          }
+          if (session.keyDigest || !journal.bind(t.owner, session.generation, accountId, t.keyDigest, 'personal')) {
+            throw new HttpError(409, 'This Testnet account already has an active signer')
+          }
+        })
         return { connection: snapshot }
       }
-      if (t.purpose === 'review') return { review: makeReview(t.owner, snapshot) }
+      if (t.purpose === 'review') return { review: makeReview(t.owner, accountId, snapshot) }
       const p = requireProposal(t.owner, t.proposalId)
       const card = reviews.get(p.id)
       const e = store.executionByProposal(p.id)
@@ -215,11 +238,16 @@ export function createPersonalServer(o: {
         if (e?.status === 'VALIDATING') save(e, { status: 'REJECTED', message: 'Fresh position could not be verified' })
       }
       if (error instanceof HttpError) throw error
+      if (error instanceof PersonalBybitError && error.code === 10010) {
+        throw new HttpError(422, 'Check the Testnet key IP allowlist' + (o.relayIp ? ' for ' + o.relayIp : ''))
+      }
       throw new HttpError(422, error instanceof PersonalBybitError ? error.message : 'Bybit Testnet read could not be verified')
+    } finally {
+      if (t.purpose === 'connect') tickets.delete(t.id)
     }
   }
 
-  async function submit(p: Proposal, keyDigest: string, raw: unknown) {
+  async function submit(p: Proposal, keyDigest: string, raw: unknown, tokenDigest: string) {
     const e = store.executionByProposal(p.id)
     if (!e) throw changed()
     const terms = e.terms
@@ -243,35 +271,91 @@ export function createPersonalServer(o: {
     fresh.delete(p.id)
     let result: Execution
     try {
-      const ack = await exchange(operation, env, deadline)
+      const ack = await exchange(operation, env, deadline, () => journal.session(tokenDigest)?.keyDigest === keyDigest)
       if (!isBody(ack) || ack.orderLinkId !== review.orderLinkId || !validOrderId(ack.orderId)) throw new Error()
       result = save(submitting, { status: 'ACKNOWLEDGED', orderId: ack.orderId })
     } catch (error) {
-      // Only definitive exchange validation failures claim a rejection. A duplicate reference or transport failure needs readback.
-      const rejected = error instanceof PersonalBybitError && [10001, 10003, 10004, 10005, 10010, 110017].includes(error.code)
+      // A stopped pre-send or definitive exchange rejection is terminal. A duplicate reference or transport failure needs readback.
+      const rejected = error instanceof PersonalRequestNotSent || error instanceof PersonalBybitError && [10001, 10003, 10004, 10005, 10010, 110017].includes(error.code)
       result = save(submitting, rejected ? { status: 'REJECTED', message: error.message } :
         { status: 'UNKNOWN', message: 'Submission outcome unknown. Check Bybit and reconcile from History.' })
     }
     return { receipt: receipt(p, result) }
   }
 
-  async function handle(route: string, tokenDigest: string, body: Body) {
+  function disarm(owner: string) {
+    for (const [id, t] of tickets) if (t.owner === owner) tickets.delete(id)
+    for (const [id] of reviews) {
+      const p = store.proposal(id)
+      if (p?.shortcutId !== owner) continue
+      if (p.status === 'PENDING') closeProposal(store, p, 'SUPERSEDED', 'Signer session ended')
+      fresh.delete(id)
+      reviews.delete(id)
+    }
+    for (const e of store.openExecutions()) {
+      if (store.proposal(e.proposalId)?.shortcutId === owner && (e.status === 'AUTHORIZED' || e.status === 'VALIDATING')) {
+        save(e, { status: 'REJECTED', message: 'Signer session ended before submission' })
+      }
+    }
+  }
+
+  async function handle(route: string, tokenDigest: string, body: Body, ip: string) {
     expireUnsent()
-    if (route === 'POST session') {
-      fields(body)
-      if (++admissions > 10) throw new HttpError(429, 'Too many connection attempts')
+    if (route === 'POST session' || route === 'POST resume') {
+      const resume = route === 'POST resume'
+      // Phase 1 clients send an empty bootstrap body for a Personal lease.
+      fields(body, ...(!resume && Object.hasOwn(body, 'mode') ? ['mode'] : []))
+      const mode = Object.hasOwn(body, 'mode') ? body.mode : 'personal'
+      if (mode !== 'personal' && mode !== 'demo') throw bad()
+      const fromIp = (ipAdmissions.get(ip) ?? 0) + 1
+      if (++admissions > 20 || fromIp > 10) throw new HttpError(429, 'Too many connection attempts')
+      ipAdmissions.set(ip, fromIp)
       const token = randomBytes(32).toString('base64url')
-      if (!journal.createSession(sha(token), randomUUID(), clock() + 120_000)) throw new HttpError(429, 'Personal relay is busy')
-      return { token }
+      const resumeToken = randomBytes(32).toString('base64url')
+      const lease = resume ? journal.resume(tokenDigest, sha(token), sha(resumeToken))
+        : journal.createSession(sha(token), sha(resumeToken), randomUUID(), mode)
+      if (!lease) {
+        if (resume) throw missing()
+        throw new HttpError(429, 'Testnet relay is busy')
+      }
+      if ('owner' in lease && typeof lease.owner === 'string') disarm(lease.owner)
+      return { token, resumeToken, mode: lease.mode, generation: lease.generation, expiresAt: lease.expiresAt,
+        ...(o.relayIp && { relayIp: o.relayIp }) }
     }
     const session = journal.session(tokenDigest)
     if (!session) throw missing()
     const { owner, keyDigest } = session
+    if (route === 'POST disconnect') {
+      fields(body)
+      disarm(owner)
+      journal.revoke(owner)
+      return {}
+    }
+    if (session.mode === 'demo') {
+      if (route === 'GET history' && keyDigest) return { history: [] }
+      if (route !== 'POST demo') throw missing()
+      fields(body)
+      if (!o.demoSnapshot) throw new HttpError(503, 'Shared Testnet account is unavailable')
+      let snapshot: PersonalSnapshot
+      try {
+        const at = clock()
+        if (!demoRead || at >= nextDemoRead) {
+          nextDemoRead = Infinity
+          demoRead = o.demoSnapshot().finally(() => { nextDemoRead = at + 2000 })
+        }
+        snapshot = await demoRead
+      }
+      catch { throw new HttpError(503, 'Could not verify the shared Testnet account. Try again later.') }
+      if (!journal.session(tokenDigest)) throw missing()
+      if (!keyDigest && !journal.bind(owner, session.generation, 'shared-demo', 'demo', 'demo')) throw changed()
+      return { connection: snapshot }
+    }
     switch (route) {
       case 'POST connect-ticket':
-        fields(body, 'apiKey')
+        fields(body, 'apiKey', ...(Object.hasOwn(body, 'replace') ? ['replace'] : []))
+        if (Object.hasOwn(body, 'replace') && (body.replace !== true || uid !== undefined)) throw bad()
         if (keyDigest || typeof body.apiKey !== 'string' || !PERSONAL_KEY_ID.test(body.apiKey)) throw bad()
-        return issue({ owner, keyDigest: sha(body.apiKey), operations: [{ kind: 'keyInfo' }, ...positionOps], purpose: 'connect' })
+        return issue({ owner, replace: body.replace === true, keyDigest: sha(body.apiKey), operations: [{ kind: 'keyInfo' }, ...positionOps], purpose: 'connect' })
       case 'POST read': {
         fields(body, 'ticket', 'envelopes')
         const t = boundedId(body.ticket) && tickets.get(body.ticket)
@@ -279,15 +363,6 @@ export function createPersonalServer(o: {
         if (t.purpose !== 'connect' && keyDigest !== t.keyDigest) throw missing()
         return read(t, body.envelopes, tokenDigest)
       }
-      case 'POST disconnect':
-        fields(body)
-        for (const e of store.openExecutions()) {
-          if (store.proposal(e.proposalId)?.shortcutId === owner && (e.status === 'AUTHORIZED' || e.status === 'VALIDATING')) {
-            save(e, { status: 'REJECTED', message: 'Signer disconnected before submission' })
-          }
-        }
-        journal.revoke(owner)
-        return {}
     }
     if (!keyDigest) throw missing()
     switch (route) {
@@ -303,8 +378,8 @@ export function createPersonalServer(o: {
         if (existing) return { receipt: receipt(p, existing) }
         if (p.status !== 'PENDING' || !reviews.has(p.id) || p.expiresAt <= clock()) throw changed()
         const e = store.transaction(() => {
-          if (store.openExecutions().some(other => !terminal(other))) throw new HttpError(409, 'Another execution is unresolved')
-          const e: Execution = { id: randomUUID(), proposalId: p.id, idempotencyKey: 'personal:' + p.id, status: 'VALIDATING',
+          if (store.openExecutions().some(other => other.exchangeAccountId === session.accountId && !terminal(other))) throw new HttpError(409, 'Another execution is unresolved')
+          const e: Execution = { id: randomUUID(), exchangeAccountId: p.exchangeAccountId, proposalId: p.id, idempotencyKey: 'personal:' + p.id, status: 'VALIDATING',
             message: '', terms: p.terms, filledQty: 0, avgPrice: 0, createdAt: clock(), updatedAt: clock() }
           store.saveProposal({ ...p, status: 'AUTHORIZED' })
           saveExecutionOutcome(store, e)
@@ -326,7 +401,7 @@ export function createPersonalServer(o: {
       }
       case 'POST submit':
         fields(body, 'proposalId', 'envelope')
-        return submit(requireProposal(owner, body.proposalId), keyDigest, body.envelope)
+        return submit(requireProposal(owner, body.proposalId), keyDigest, body.envelope, tokenDigest)
       case 'POST reconcile-ticket': {
         fields(body, 'proposalId')
         const p = requireProposal(owner, body.proposalId)
@@ -338,9 +413,8 @@ export function createPersonalServer(o: {
         fields(body, 'orderLinkId')
         const ref = body.orderLinkId
         if (typeof ref !== 'string' || !PERSONAL_ORDER_REF.test(ref)) throw bad()
-        // The verified UID is shared across this pilot database. Recover an orphan only with its exact
-        // high-entropy reference. No execution or prior owner's History is returned to the new session.
-        const e = store.openExecutions().find(e => reconcilable(e) && e.terms.type === 'order' && e.terms.orderLinkId === ref)
+        // Recovery requires both the verified exchange account and the exact order reference.
+        const e = store.openExecutions().find(e => e.exchangeAccountId === session.accountId && reconcilable(e) && e.terms.type === 'order' && e.terms.orderLinkId === ref)
         const p = e && store.proposal(e.proposalId)
         if (!p || journal.ownerActive(p.shortcutId)) throw missing()
         return issue({ owner, keyDigest, operations: reconciliationOps(ref), purpose: 'recover', proposalId: p.id })
@@ -349,20 +423,36 @@ export function createPersonalServer(o: {
     }
   }
 
-  return createServer({ requestTimeout: 10_000, headersTimeout: 6000, maxHeaderSize: 8192 }, async (req, res) => {
+  const server = createServer({ requestTimeout: 10_000, headersTimeout: 6000, maxHeaderSize: 8192 }, async (req, res) => {
     res.setHeader('Cache-Control', 'no-store')
     res.setHeader('Access-Control-Allow-Origin', '*')
     res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type')
-    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS')
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS')
     const path = req.url ?? ''
-    if (!path.startsWith(PERSONAL_PREFIX) || !/^[a-z-]+$/.test(path.slice(PERSONAL_PREFIX.length))) return send(res, 404, { error: 'Not found' })
+    const ownerPath = path.startsWith(OWNER_API_PREFIX + '/') && !!o.ownerStore
+    if (!ownerPath && (!path.startsWith(PERSONAL_PREFIX) || !/^[a-z-]+$/.test(path.slice(PERSONAL_PREFIX.length)))) return send(res, 404, { error: 'Not found' })
     if (req.method === 'OPTIONS') return send(res, 204)
     try {
-      if (clock() - budgetSince >= 60_000) { budgetSince = clock(); admissions = 0; requests = 0 }
+      if (clock() - budgetSince >= 60_000) { budgetSince = clock(); admissions = 0; requests = 0; ipAdmissions.clear() }
       if (++requests > 180) throw new HttpError(429, 'Personal relay request budget exhausted')
       const route = req.method + ' ' + path.slice(PERSONAL_PREFIX.length)
       const token = req.headers.authorization?.match(/^Bearer (.+)$/)?.[1]
       if (route !== 'POST session' && (!token || !isToken.test(token))) throw missing()
+      for (const [digest, runtime] of owners) {
+        if (!journal.session(digest)) { runtime.close(); owners.delete(digest) }
+      }
+      if (ownerPath) {
+        const digest = sha(token!)
+        const session = journal.session(digest)
+        if (!session?.keyDigest || !session.accountId) throw missing()
+        let api = owners.get(digest)
+        if (!api) {
+          api = ownerApi(o.ownerStore!(session.owner), clock, () => !!journal.session(digest)?.keyDigest)
+          owners.set(digest, api)
+        }
+        req.url = '/api' + path.slice(OWNER_API_PREFIX.length)
+        return await api.handle(req, res)
+      }
       let body = {}
       if (req.method === 'POST') {
         if (req.headers['content-type'] !== 'application/json') throw bad()
@@ -371,11 +461,13 @@ export function createPersonalServer(o: {
         // The plugin serializes compact JSON. Reject duplicate top-level or nested keys on the wire.
         if (!isBody(body) || JSON.stringify(body) !== bytes) throw bad()
       }
-      return send(res, 200, await handle(route, token ? sha(token) : '', body))
+      return send(res, 200, await handle(route, token ? sha(token) : '', body, req.socket.remoteAddress ?? 'local'))
     } catch (error) {
       return send(res, error instanceof HttpError ? error.status : 500, {
         error: error instanceof HttpError ? error.message : 'Personal relay failed',
       })
     }
   })
+  server.on('close', () => { for (const api of owners.values()) api.close() })
+  return server
 }

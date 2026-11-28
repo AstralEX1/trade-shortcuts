@@ -104,3 +104,7 @@ export function personalClose(review: PersonalReview): PersonalOperation {
   return { kind: 'reduceOnlyMarketClose', symbol: p.symbol, positionIdx: p.positionIdx, qty: p.qty,
     side: p.side === 'Buy' ? 'Sell' : 'Buy', orderLinkId: review.orderLinkId }
 }
+
+export const OWNER_API_PREFIX = '/api/v1/owner'
+export type HybridMode = 'personal' | 'demo'
+export type HybridLease = { token: string; resumeToken: string; generation: number; expiresAt: number; mode: HybridMode }

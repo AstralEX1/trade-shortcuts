@@ -14,3 +14,11 @@ test('a new Personal G2 review displays exact quantity, side, account, slot and 
   assert.equal(screen.text.opt1, '> Dismiss')
   assert.match(screen.text.opt2, /Sell 0\.004 BTC/)
 })
+
+test('the shared Demo account on G2 offers no Personal review', async () => {
+  const { personalScreen } = await import('../src/view.ts')
+  const screen = personalScreen({ review: null, mode: 'demo', cursor: undefined, account: 'Shared Testnet account', status: '' })
+  assert.equal(screen.text.top, 'Shared Testnet account')
+  assert.equal(screen.choices.length, 0)
+  assert.equal(screen.text.risk, 'Read-only preview')
+})

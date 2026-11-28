@@ -213,6 +213,7 @@ export type ProposalStatus = 'PENDING' | 'DISMISSED' | 'EXPIRED' | 'SUPERSEDED' 
 
 /** Today's lens card plus what it authorizes. Immutable once built, except its status. */
 export interface Proposal extends Card {
+  exchangeAccountId?: string
   /** The lens alert's two lines: "BTC long", and "liquidation distance 3.2%" or "Voice: protect all" */
   who: string
   why: string
@@ -243,6 +244,7 @@ export type ExecutionStatus =
   | 'APPLIED' | 'FILLED' | 'PARTIALLY_FILLED' | 'REJECTED' | 'UNKNOWN' | 'SIMULATED'
 
 export interface Execution {
+  exchangeAccountId?: string
   id: string
   proposalId: string
   /** From the client's confirm: a resend with the same key gets this execution back */

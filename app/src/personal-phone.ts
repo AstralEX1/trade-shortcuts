@@ -40,13 +40,17 @@ export function mountPersonalPhone(root: HTMLElement, client: ReturnType<typeof 
     autocapitalize: 'none', autocorrect: 'off', spellcheck: 'false', maxlength: 128, disabled: true })
   const secret = h('input', { id: 'personal-secret', class: 'row__input', type: 'password', autocomplete: 'off', maxlength: 256, disabled: true })
   const connect = h('button', { id: 'personal-connect', class: 'row--btn is-accent', type: 'submit', disabled: true }, 'Connect Bybit Testnet')
+  const demo = h('button', { id: 'personal-demo', class: 'row--btn', type: 'button', disabled: true }, 'Try Demo · read-only')
+  const replace = h('button', { id: 'personal-replace', class: 'row--btn', type: 'button', hidden: true, disabled: true }, 'Replace previous signer')
   const form = h('form', { class: 'group', autocomplete: 'off' },
     h('label', { class: 'row row--field' }, h('span', {}, 'API Key'), key),
     h('label', { class: 'row row--field' }, h('span', {}, 'API Secret'), secret),
-    h('div', { class: 'row' }, connect))
+    h('div', { class: 'row' }, connect, replace),
+    h('div', { class: 'row' }, h('span', {}, 'Shared Testnet account'), demo))
   const review = h('button', { id: 'personal-review', class: 'row--btn is-accent', type: 'button' }, 'Review close on G2')
+  const reconnect = h('button', { class: 'row--btn', type: 'button' }, 'Reconnect session')
   const disconnect = h('button', { class: 'row--btn', type: 'button' }, 'Disconnect')
-  const actions = h('div', { class: 'group', hidden: true }, h('div', { class: 'row' }, review, disconnect))
+  const actions = h('div', { class: 'group', hidden: true }, h('div', { class: 'row' }, review, reconnect, disconnect))
   const history = h('div', { id: 'personal-history', class: 'group' })
   const recoveryRef = h('input', { class: 'row__input', autocomplete: 'off', autocapitalize: 'none', spellcheck: 'false', maxlength: 35 })
   const recover = h('button', { class: 'row--btn', type: 'submit' }, 'Check order on Bybit')
@@ -57,36 +61,44 @@ export function mountPersonalPhone(root: HTMLElement, client: ReturnType<typeof 
   const refresh = h('button', { class: 'row--btn', type: 'button', disabled: true }, 'Refresh History')
   const glasses = h('span', { id: 'glasses', class: 'row__value' }, 'Looking for glasses…')
   const clock = h('p', { class: 'footnote' })
-  root.append(h('main', { class: 'screen', 'aria-label': 'Personal Testnet' },
-    h('header', { class: 'nav' }, h('h1', { class: 'title-large' }, 'Personal Testnet')),
+  const guidance = h('p', { class: 'footnote', id: 'personal-guidance' })
+  root.append(h('main', { class: 'screen', 'aria-label': 'Testnet connection' },
+    h('header', { class: 'nav' }, h('h1', { class: 'title-large' }, 'Trade Shortcuts')),
     info,
     h('div', { class: 'group' }, h('div', { class: 'row' }, h('span', {}, 'Glasses'), glasses)),
-    form, account, actions, message, clock,
+    form, account, guidance, actions, message, clock,
     h('h2', { class: 'group-label' }, 'History'), history, h('div', { class: 'row' }, refresh),
     recovery,
-    h('p', { class: 'footnote' }, 'History belongs to this two-hour phone session. Save the order reference if an outcome is uncertain.'),
+    h('p', { class: 'footnote' }, 'Closing the plugin can end your session. A new session starts with empty History. Save the order reference if an outcome is uncertain.'),
     h('h2', { class: 'group-label' }, 'Lens now'),
     h('div', { class: 'lens' }, h('span', { id: 'preview-icon', class: 'lens__icon' }), h('pre', { id: 'preview', class: 'lens__text' })),
   ))
   let ready = false
   const render = () => {
-    const { snapshot, message: text, history: rows, busy, clockOffsetMs } = client.state
+    const { snapshot, message: text, history: rows, busy, clockOffsetMs, mode, relayIp } = client.state
     connect.disabled = !ready || busy
     key.disabled = connect.disabled
     secret.disabled = connect.disabled
+    demo.disabled = busy || !!mode
+    replace.hidden = !client.state.replaceNeeded
+    replace.disabled = !ready || busy
     form.hidden = !!snapshot
-    actions.hidden = !snapshot
-    review.disabled = busy || !glassesReady()
-    disconnect.disabled = busy || rows.some(r => !r.terminal)
+    actions.hidden = !snapshot && !mode
+    reconnect.hidden = !snapshot
+    reconnect.disabled = busy
+    review.hidden = mode !== 'personal' || !snapshot
+    review.disabled = busy || mode !== 'personal' || !glassesReady()
+    disconnect.disabled = busy
     refresh.disabled = !snapshot || busy
-    recovery.hidden = !snapshot
+    recovery.hidden = mode !== 'personal' || !snapshot
     recover.disabled = busy
     recoveryRef.disabled = busy
     message.textContent = text
     account.textContent = snapshot ? [
-      'Testnet ' + snapshot.account, snapshot.position ? `${snapshot.position.symbol} ${snapshot.position.side === 'Buy' ? 'long' : 'short'} · ${snapshot.position.qty} BTC` : 'No open BTCUSDT position',
+      mode === 'demo' ? 'Shared Testnet account' : 'Testnet ' + snapshot.account, snapshot.position ? `${snapshot.position.symbol} ${snapshot.position.side === 'Buy' ? 'long' : 'short'} · ${snapshot.position.qty} BTC` : 'No open BTCUSDT position',
       'Read at ' + new Date(snapshot.observedAt).toLocaleTimeString(),
     ].join(' · ') : ''
+    guidance.textContent = relayIp ? `Use relay IP for the Testnet key allowlist: ${relayIp}` : ''
     clock.textContent = clockOffsetMs === null ? '' : `Relay clock offset estimate ${clockOffsetMs} ms`
     history.replaceChildren(...(rows.length ? rows.map(r => h('div', { class: 'row' }, h('div', {},
       h('strong', {}, personalStatus(r)),
@@ -96,7 +108,7 @@ export function mountPersonalPhone(root: HTMLElement, client: ReturnType<typeof 
   void diagnostics().then(ok => {
     ready = ok
     const origin = location.origin === 'null' ? 'opaque origin' : location.protocol === 'https:' ? 'HTTPS origin' : 'local origin'
-    info.textContent = ok ? `Secure context · ${origin} · HMAC and export refusal verified` : 'Secure context and non-extractable Web Crypto unavailable'
+    info.textContent = ok ? `Secure context · ${origin} · HMAC and export refusal verified` : 'Personal signer unavailable · Try Demo remains available'
     render()
   })
   form.addEventListener('submit', e => {
@@ -107,7 +119,19 @@ export function mountPersonalPhone(root: HTMLElement, client: ReturnType<typeof 
     form.reset()
     void pending
   })
+  replace.addEventListener('click', () => {
+    if (!ready || replace.disabled) return
+    const apiKey = key.value.trim()
+    const pending = client.connect(apiKey, secret.value, true)
+    form.reset()
+    void pending
+  })
   review.addEventListener('click', () => void client.requestReview())
+  demo.addEventListener('click', () => {
+    form.reset()
+    void client.tryDemo()
+  })
+  reconnect.addEventListener('click', () => void client.resume())
   disconnect.addEventListener('click', () => void client.disconnect())
   refresh.addEventListener('click', () => void client.checkHistory())
   recoveryForm.addEventListener('submit', event => {

@@ -7,10 +7,11 @@ import { serverAddress } from './src/server-address.ts'
 // The first origin is the default backend; every origin is allowlisted, so Settings › Connection can switch between them.
 const args = process.argv.slice(2)
 const personal = args[0] === '--personal'
+const hybrid = args[0] === '--hybrid'
 const direct = args[0] === '--personal-direct-diagnostic'
-if (personal || direct) args.shift()
-const mode = personal ? 'personal' : direct ? 'personal-direct' : 'production'
-const output = args.find(a => a.endsWith('.ehpk')) ?? (personal || direct ? `trade-shortcuts-${mode}.ehpk` : 'trade-shortcuts.ehpk')
+if (personal || hybrid || direct) args.shift()
+const mode = personal || hybrid ? 'personal' : direct ? 'personal-direct' : 'production'
+const output = args.find(a => a.endsWith('.ehpk')) ?? (personal || hybrid || direct ? `trade-shortcuts-${hybrid ? 'hybrid' : mode}.ehpk` : 'trade-shortcuts.ehpk')
 let origins: string[]
 try {
   origins = args.filter(a => !a.endsWith('.ehpk')).map(serverAddress)
@@ -19,9 +20,9 @@ try {
     origins = ['https://api-testnet.bybit.com']
   }
   if (!origins.length || origins.some(o => !o.startsWith('https://') || new URL(o).origin !== o)) throw new Error()
-  if (personal && (origins.length !== 1 || /(?:^|\.)bybit\.com$/i.test(new URL(origins[0]).hostname))) throw new Error()
+  if ((personal || hybrid) && (origins.length !== 1 || /(?:^|\.)bybit\.com$/i.test(new URL(origins[0]).hostname))) throw new Error()
 } catch {
-  console.error('Usage: npm run pack -- [--personal] https://your-backend.example [output.ehpk]')
+  console.error('Usage: npm run pack -- [--personal|--hybrid] https://your-backend.example [output.ehpk]')
   console.error('       npm run pack -- --personal-direct-diagnostic [output.ehpk]')
   process.exit(1)
 }
@@ -34,14 +35,16 @@ try {
   const manifest = JSON.parse(readFileSync('app/app.json', 'utf8'))
   const network = manifest.permissions.find((permission: { name: string }) => permission.name === 'network')
   network.whitelist = origins
-  if (personal || direct) {
-    manifest.package_id = personal ? 'com.tradeshortcuts.personalpoc' : 'com.tradeshortcuts.personalprobe'
-    manifest.name = personal ? 'Shortcuts Testnet' : 'Testnet Probe'
-    manifest.tagline = personal ? 'Confirm a read-backed Testnet close on G2' : 'Read-only Testnet network diagnostic'
+  if (personal || hybrid || direct) {
+    manifest.package_id = personal ? 'com.tradeshortcuts.personalpoc' : hybrid ? 'com.tradeshortcuts.hybridlite' : 'com.tradeshortcuts.personalprobe'
+    manifest.name = personal ? 'Shortcuts Testnet' : hybrid ? 'Shortcuts Hybrid' : 'Testnet Probe'
+    manifest.tagline = personal ? 'Confirm a read-backed Testnet close on G2' : hybrid ? 'Connect Testnet or Try Demo on G2' : 'Read-only Testnet network diagnostic'
     manifest.description = personal
       ? 'A private pilot for one BTCUSDT reduce-only Testnet close. Keys stay in the phone WebView. Confirmation uses G2 or R1.'
-      : 'Checks a single signed Bybit Testnet read from an installed Even Hub WebView.'
-    network.desc = personal ? 'Sends bounded signed requests to the Trade Shortcuts Testnet relay.' : 'Reads key information from Bybit Testnet.'
+      : hybrid
+        ? 'Connect a Personal Bybit Testnet key or Try Demo for a read-only shared Testnet snapshot. Capabilities stay in memory; trading remains gated.'
+        : 'Checks a single signed Bybit Testnet read from an installed Even Hub WebView.'
+    network.desc = personal || hybrid ? 'Sends bounded requests to the Trade Shortcuts Testnet relay.' : 'Reads key information from Bybit Testnet.'
     manifest.permissions = [network]
   }
   writeFileSync(manifestPath, JSON.stringify(manifest))

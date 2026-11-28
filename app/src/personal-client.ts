@@ -1,14 +1,22 @@
 import {
   PERSONAL_FRESH_MS, PERSONAL_KEY_ID, PERSONAL_ORDER_REF, PERSONAL_PREFIX, PERSONAL_REVIEW_MS, PERSONAL_SYMBOL, PERSONAL_WINDOW_MS,
   personalClose, samePersonalPosition, validPersonalPosition,
-  type PersonalOperation, type PersonalReceipt, type PersonalReview, type PersonalSnapshot, type PersonalTicket,
+  type HybridLease, type HybridMode, type PersonalOperation, type PersonalReceipt, type PersonalReview, type PersonalSnapshot, type PersonalTicket,
 } from '../../shared/personal-wire.ts'
 import { importPersonalKey, signPersonal } from './personal-signer.ts'
 
 const positionOps = [{ kind: 'accountInfo' }, { kind: 'positions', symbol: PERSONAL_SYMBOL }] as const
 type Request = (route: string, token: string, body?: object) => Promise<unknown>
-type Connection = { key: CryptoKey; apiKey: string; token: string }
+type LeaseReply = Partial<HybridLease> & Pick<HybridLease, 'token'> & { relayIp?: string }
+type Connection = {
+  key: CryptoKey | null; apiKey: string | null; token: string; resumeToken: string
+  mode: HybridMode; relayIp: string
+}
 type Reservation = Partial<PersonalTicket> & { receipt: PersonalReceipt }
+class RelayError extends Error {
+  readonly status: number
+  constructor(message: string, status: number) { super(message); this.status = status }
+}
 
 export function personalRequest(origin: string): Request {
   return async (route, token, body) => {
@@ -18,8 +26,9 @@ export function personalRequest(origin: string): Request {
       body: body ? JSON.stringify(body) : undefined,
       credentials: 'omit', cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(7000),
     })
-    if (!res.ok) throw new Error('Personal relay request failed')
-    return res.json()
+    const data = await res.json().catch(() => null)
+    if (!res.ok) throw new RelayError(typeof data?.error === 'string' ? data.error : 'Personal relay request failed', res.status)
+    return data
   }
 }
 
@@ -37,6 +46,7 @@ export function createPersonalClient(o: {
   const state = {
     snapshot: null as PersonalSnapshot | null, review: null as PersonalReview | null,
     history: [] as PersonalReceipt[], lastProposalId: '', message: '', busy: false, clockOffsetMs: null as number | null,
+    mode: null as HybridMode | null, relayIp: '', replaceNeeded: false,
   }
   const update = (patch: Partial<typeof state>) => { Object.assign(state, patch); o.changed() }
   const serverNow = () => now() + offset
@@ -62,12 +72,14 @@ export function createPersonalClient(o: {
   }
 
   async function envelope(c: Connection, op: PersonalOperation) {
+    if (!c.key || !c.apiKey) throw new Error()
     const timestamp = Math.max(serverNow(), lastSignedAt + 1)
     lastSignedAt = timestamp
     return sign(c.key, { apiKey: c.apiKey, timestamp, recvWindow: PERSONAL_WINDOW_MS }, op)
   }
 
   async function read<T>(c: Connection, slot: PersonalTicket, operations: readonly PersonalOperation[]) {
+    if (!c.key || !c.apiKey) throw new Error()
     const envelopes = await Promise.all(operations.map(op => envelope(c, op)))
     return call<T>('read', c.token, { ticket: slot.ticket, envelopes })
   }
@@ -82,6 +94,28 @@ export function createPersonalClient(o: {
     if (connection === c) update({ history: data.history })
   }
 
+  function makeConnection(raw: LeaseReply, mode: HybridMode): Connection {
+    const actual = raw.mode ?? mode
+    if (actual !== mode || typeof raw.token !== 'string' || !raw.token) throw new Error()
+    return {
+      key: null, apiKey: null, token: raw.token, resumeToken: typeof raw.resumeToken === 'string' ? raw.resumeToken : '',
+      mode, relayIp: typeof raw.relayIp === 'string' ? raw.relayIp : '',
+    }
+  }
+
+  function validSnapshot(snapshot: PersonalSnapshot, mode: HybridMode) {
+    return !!snapshot && typeof snapshot.account === 'string' && snapshot.account.length > 0 && snapshot.account.length <= 128 &&
+      Number.isSafeInteger(snapshot.observedAt) && (!snapshot.position || validPersonalPosition(snapshot.position)) &&
+      (mode === 'demo' || /^…\d{4}$/.test(snapshot.account))
+  }
+
+  function demoMessage(error: unknown) {
+    const message = error instanceof Error ? error.message : ''
+    return /shared testnet account is unavailable|demo.*(?:not configured|unavailable)/i.test(message)
+      ? 'Try Demo is not configured. Ask the operator to configure the shared Testnet account.'
+      : 'Try Demo is unavailable. Check the Testnet relay.'
+  }
+
   async function reconcile(c: Connection, row: PersonalReceipt, mark: number) {
     if (!foreground(mark) || !['ACKNOWLEDGED', 'PARTIALLY_FILLED', 'UNKNOWN'].includes(row.status) ||
       row.terminal || !PERSONAL_ORDER_REF.test(row.orderLinkId)) return
@@ -94,9 +128,11 @@ export function createPersonalClient(o: {
   return {
     state,
     serverNow,
-    async connect(apiKey: string, secret: string) {
-      if (connection || !attempt()) return
+    async connect(apiKey: string, secret: string, replace = false) {
+      const resumed = connection?.mode === 'personal' && !connection.key ? connection : null
+      if ((connection && !resumed) || !attempt()) return
       let token = ''
+      let c: Connection | null = resumed
       const mark = generation
       try {
         if (!PERSONAL_KEY_ID.test(apiKey) || !secret || secret.length > 256) throw new Error()
@@ -104,27 +140,92 @@ export function createPersonalClient(o: {
         secret = ''
         const key = await imported
         if (!foreground(mark)) throw new Error()
-        token = (await call<{ token: string }>('session', '', {})).token
-        const c = { key, apiKey, token }
-        const slot = await challenge<PersonalTicket>('connect-ticket', c.token, { apiKey })
+        if (!c) {
+          c = makeConnection(await call<LeaseReply>('session', '', { mode: 'personal' }), 'personal')
+          token = c.token
+        } else token = c.token
+        c = { ...c, key, apiKey }
+        const slot = await challenge<PersonalTicket>('connect-ticket', c.token, { apiKey, ...(replace && { replace: true }) })
         if (!foreground(mark)) throw new Error()
         const { connection: snapshot } = await read<{ connection: PersonalSnapshot }>(c, slot, [{ kind: 'keyInfo' }, ...positionOps])
-        if (!foreground(mark) || !fresh(snapshot) || !/^…\d{4}$/.test(snapshot.account) ||
-          (snapshot.position && !validPersonalPosition(snapshot.position))) throw new Error()
+        if (!foreground(mark) || !fresh(snapshot) || !validSnapshot(snapshot, 'personal')) throw new Error()
         connection = c
-        update({ snapshot, message: snapshot.position ? 'Testnet connected' : 'Testnet connected · no BTCUSDT position' })
+        update({ mode: 'personal', relayIp: c.relayIp, replaceNeeded: false,
+          snapshot, message: snapshot.position ? 'Testnet connected' : 'Testnet connected · no BTCUSDT position' })
         await refreshHistory(c).catch(() => {})
-      } catch {
-        if (token) await call('disconnect', token, {}).catch(() => {})
-        update({ message: 'Could not verify the Testnet account, key permissions or position.' })
+      } catch (error) {
+        if (!resumed && token) await call('disconnect', token, {}).catch(() => {})
+        const occupied = error instanceof RelayError && error.status === 409 && error.message.includes('active signer')
+        update({ mode: resumed?.mode ?? null, relayIp: c?.relayIp ?? '', replaceNeeded: occupied,
+          message: occupied ? 'Previous signer is still connected. Enter the key again and choose Replace previous signer.'
+            : 'Could not verify the Testnet account, key permissions or position.' })
       } finally {
         secret = ''
         done()
       }
     },
+    async tryDemo() {
+      if (connection || !attempt()) return
+      const mark = generation
+      let c: Connection | null = null
+      offset = 0
+      lastSignedAt = 0
+      update({ clockOffsetMs: null })
+      try {
+        c = makeConnection(await call<LeaseReply>('session', '', { mode: 'demo' }), 'demo')
+        connection = c
+        const { connection: snapshot } = await call<{ connection: PersonalSnapshot }>('demo', c.token, {})
+        if (!foreground(mark) || !fresh(snapshot) || !validSnapshot(snapshot, 'demo')) throw new Error()
+        update({ mode: 'demo', relayIp: c.relayIp, replaceNeeded: false, snapshot, message: 'Shared Testnet account connected · read-only' })
+        await refreshHistory(c).catch(() => {})
+      } catch (error) {
+        if (c) await call('disconnect', c.token, {}).catch(() => {})
+        connection = null
+        update({ mode: null, relayIp: '', replaceNeeded: false, snapshot: null, review: null, history: [], lastProposalId: '', message: demoMessage(error) })
+      } finally {
+        done()
+      }
+    },
+    async resume() {
+      const resumeToken = connection?.resumeToken
+      if (!resumeToken || !attempt()) return
+      connection = null
+      update({ snapshot: null, review: null, history: [], lastProposalId: '', replaceNeeded: false })
+      const mark = ++generation
+      let c: Connection | null = null
+      offset = 0
+      lastSignedAt = 0
+      update({ clockOffsetMs: null })
+      try {
+        const lease = await call<LeaseReply>('resume', resumeToken, {})
+        if (lease.mode !== 'personal' && lease.mode !== 'demo') throw new Error()
+        c = makeConnection(lease, lease.mode)
+        if (!foreground(mark)) throw new Error()
+        connection = c
+        update({ mode: c.mode, relayIp: c.relayIp, replaceNeeded: false, snapshot: null, review: null, history: [], lastProposalId: '',
+          message: c.mode === 'demo' ? 'Session resumed · checking Try Demo' : 'Session resumed · enter the Testnet key again' })
+        if (c.mode === 'demo') {
+          const { connection: snapshot } = await call<{ connection: PersonalSnapshot }>('demo', c.token, {})
+          if (!foreground(mark) || !fresh(snapshot) || !validSnapshot(snapshot, 'demo')) throw new Error()
+          update({ snapshot, message: 'Shared Testnet account connected · read-only' })
+          await refreshHistory(c).catch(() => {})
+        }
+      } catch {
+        if (c) await call('disconnect', c.token, {}).catch(() => {})
+        connection = null
+        update({ mode: null, relayIp: '', replaceNeeded: false, snapshot: null, review: null, history: [], lastProposalId: '', message: 'Could not resume the Testnet session.' })
+      } finally {
+        done()
+      }
+    },
     async requestReview() {
       const c = connection
-      if (!c || !o.foreground() || !attempt()) return
+      if (!c || !o.foreground()) return
+      if (c.mode === 'demo') {
+        update({ message: 'Demo trading is unavailable in this build.' })
+        return
+      }
+      if (!c.key || !c.apiKey || !attempt()) return
       const mark = ++generation
       update({ review: null, lastProposalId: '' })
       try {
@@ -149,7 +250,7 @@ export function createPersonalClient(o: {
     },
     async choose(displayed: PersonalReview, choice: 'dismiss' | 'confirm') {
       const c = connection
-      if (!c || !o.foreground() || displayed !== state.review) return
+      if (!c || c.mode !== 'personal' || !c.key || !c.apiKey || !o.foreground() || displayed !== state.review) return
       if (displayed.expiresAt <= serverNow()) {
         update({ review: null, message: 'Review expired. Open a new review.' })
         return
@@ -203,7 +304,7 @@ export function createPersonalClient(o: {
     },
     async recover(orderLinkId: string) {
       const c = connection
-      if (!c || !o.foreground() || !PERSONAL_ORDER_REF.test(orderLinkId) || !attempt()) return
+      if (!c || c.mode !== 'personal' || !c.key || !c.apiKey || !o.foreground() || !PERSONAL_ORDER_REF.test(orderLinkId) || !attempt()) return
       const mark = ++generation
       update({ review: null, lastProposalId: '' })
       try {
@@ -222,7 +323,9 @@ export function createPersonalClient(o: {
       generation++
       const c = connection
       connection = null
-      update({ review: null, snapshot: null, history: [], lastProposalId: '', message: 'Disconnected', clockOffsetMs: null })
+      offset = 0
+      lastSignedAt = 0
+      update({ mode: null, relayIp: '', replaceNeeded: false, review: null, snapshot: null, history: [], lastProposalId: '', message: 'Disconnected', clockOffsetMs: null })
       if (c) await call('disconnect', c.token, {}).catch(() => {})
     },
   }

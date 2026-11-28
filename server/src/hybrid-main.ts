@@ -1,0 +1,26 @@
+import { mkdirSync } from 'node:fs'
+import { isIPv4 } from 'node:net'
+import { fileURLToPath } from 'node:url'
+import { join } from 'node:path'
+import { createPersonalServer } from './personal-http.ts'
+import { createDemoSnapshot } from './demo-snapshot.ts'
+import { createStore } from './store.ts'
+
+const port = Number(process.env.PERSONAL_PORT ?? 8789)
+const relayIp = process.env.HYBRID_EGRESS_IP
+if (!Number.isInteger(port) || port < 1024 || port > 65535 || (relayIp && !isIPv4(relayIp))) {
+  throw new Error('Invalid Hybrid relay port or egress IPv4 address')
+}
+const { DEMO_TESTNET_API_KEY: key, DEMO_TESTNET_API_SECRET: secret } = process.env
+if (!!key !== !!secret) throw new Error('Configure both operator Testnet credentials to enable Try Demo')
+const root = fileURLToPath(new URL('../data/hybrid-v2/', import.meta.url))
+mkdirSync(root, { recursive: true, mode: 0o700 })
+const store = createStore(join(root, 'sessions.db'))
+const relay = createPersonalServer({
+  store, relayIp, demoSnapshot: key && secret ? createDemoSnapshot(key, secret, { relayIp }) : undefined,
+  ownerStore: owner => createStore(join(root, 'owners', owner + '.db')),
+})
+relay.listen(port, '127.0.0.1', () => console.log('Hybrid Testnet relay listening on loopback port ' + port))
+function close() { relay.close(() => store.close()) }
+process.once('SIGINT', close)
+process.once('SIGTERM', close)

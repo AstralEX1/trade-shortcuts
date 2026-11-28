@@ -264,3 +264,113 @@ test('a TLS connection that becomes ready at the dispatch deadline sends zero by
   endPersonalRequest(socket, 'signed order', 100, signal.signal, () => 99)
   assert.equal(bytes, 'signed order'.length)
 })
+
+test('rotating the signer lease before TLS dispatch prevents the signed write', async () => {
+  const { endPersonalRequest } = await import('../src/personal-bybit.ts')
+  let bytesSent = false
+  let reason: Error | undefined
+  const req = { end() { bytesSent = true }, destroy(error: Error) { reason = error } }
+  endPersonalRequest(req, 'fixture', 200, new AbortController().signal, () => 100, () => false)
+  assert.equal(bytesSent, false)
+  assert.equal(reason?.name, 'PersonalRequestNotSent')
+})
+
+test('Personal reconnect re-proves the same UID, fences an old review and keeps another UID independent', async t => {
+  const { createPersonalServer } = await import('../src/personal-http.ts')
+  const { createStore } = await import('../src/store.ts')
+  let now = 1_800_000_000_000
+  const store = createStore(':memory:', () => now)
+  const keys = ['fixture-first', 'fixture-second', 'fixture-rotated']
+  const { endPersonalRequest } = await import('../src/personal-bybit.ts')
+  let onPending!: () => void
+  let onReady!: () => void
+  const tlsPending = new Promise<void>(resolve => { onPending = resolve })
+  const allowTls = new Promise<void>(resolve => { onReady = resolve })
+  let writes = 0
+  const server = createPersonalServer({ store, clock: () => now, transmit: async r => {
+    const key = r.headers['X-BAPI-API-KEY']
+    if (r.method === 'POST') {
+      onPending()
+      await allowTls
+      endPersonalRequest({ end() { writes++ }, destroy(error) { throw error } },
+        r.body, r.expiresAt, new AbortController().signal, () => now, r.canSend)
+      throw new Error('Lost exchange reply')
+    }
+    if (r.url.pathname.endsWith('/query-api')) return Response.json(result({
+      apiKey: key, userID: key === keys[1] ? 23456 : 12345, type: 1, readOnly: 0, permissions,
+      expiredAt: '1970-01-01T00:00:00Z', isFixApi: false, ips: ['203.0.113.10'],
+    }))
+    if (r.url.pathname.endsWith('/account/info')) return Response.json(result(account))
+    if (r.url.pathname.endsWith('/position/list')) return Response.json(result({ category: 'linear', list: [position], nextPageCursor: '' }))
+    return Response.json(result({ category: 'linear', list: [instrument], nextPageCursor: '' }))
+  } })
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
+  t.after(() => { server.close(); store.close() })
+  const address = server.address()
+  assert.ok(address && typeof address === 'object')
+  const base = 'http://127.0.0.1:' + address.port + '/api/v1/personal/'
+  const call = async (route: string, data: unknown, bearer = '', expected = 200) => {
+    const res = await fetch(base + route, { method: data === undefined ? 'GET' : 'POST',
+      headers: { 'content-type': 'application/json', authorization: 'Bearer ' + bearer }, body: JSON.stringify(data) })
+    assert.equal(res.status, expected, route)
+    return res.json()
+  }
+  const read = async (ticket: string, token: string, key: string, connect: boolean, status = 200) => {
+    const ops: PersonalOperation[] = [{ kind: 'accountInfo' }, { kind: 'positions', symbol: 'BTCUSDT' }]
+    if (connect) ops.unshift({ kind: 'keyInfo' })
+    const envelopes = ops.map(op => {
+      const { payload } = encodeOperation(op)
+      const timestamp = ++now
+      return { apiKey: key, timestamp, recvWindow: 3000, payload,
+        signature: createHmac('sha256', syntheticSecret).update(timestamp + key + '3000' + payload).digest('hex') }
+    })
+    return call('read', { ticket, envelopes }, token, status)
+  }
+  const connect = async (token: string, key: string, status = 200) => {
+    const t = await call('connect-ticket', { apiKey: key }, token)
+    return read(t.ticket, token, key, true, status)
+  }
+  const review = async (token: string, key: string) => {
+    const t = await call('review-ticket', {}, token)
+    return (await read(t.ticket, token, key, false)).review
+  }
+  const a = await call('session', { mode: 'personal' })
+  const b = await call('session', { mode: 'personal' })
+  await connect(a.token, keys[0])
+  await connect(b.token, keys[2], 409)
+  await connect(b.token, keys[1])
+  const old = await review(a.token, keys[0])
+  const validating = await call('reserve', { proposalId: old.id }, a.token)
+  const other = await review(b.token, keys[1])
+  await call('reserve', { proposalId: other.id }, b.token)
+  const renewed = await call('resume', {}, a.resumeToken)
+  assert.equal(renewed.generation, 2)
+  await call('history', undefined, renewed.token, 404)
+  await connect(renewed.token, keys[1], 409)
+  await connect(renewed.token, keys[2])
+  await read(validating.ticket, a.token, keys[0], false, 404)
+  await read(validating.ticket, renewed.token, keys[2], false, 404)
+  assert.equal((await call('history', undefined, renewed.token)).history[0].status, 'REJECTED')
+  await call('dismiss', { proposalId: other.id }, renewed.token, 404)
+  const cold = await call('session', { mode: 'personal' })
+  const replacement = await call('connect-ticket', { apiKey: keys[0], replace: true }, cold.token)
+  await read(replacement.ticket, cold.token, keys[0], true)
+  await call('history', undefined, renewed.token, 404)
+  await call('resume', {}, renewed.resumeToken, 404)
+  assert.deepEqual((await call('history', undefined, cold.token)).history, [])
+  const last = await review(cold.token, keys[0])
+  const { ticket } = await call('reserve', { proposalId: last.id }, cold.token)
+  await read(ticket, cold.token, keys[0], false)
+  const op = { kind: 'reduceOnlyMarketClose', symbol: 'BTCUSDT', side: 'Sell', qty: '0.004',
+    positionIdx: 0, orderLinkId: last.orderLinkId } as const
+  const { payload } = encodeOperation(op)
+  const timestamp = ++now
+  const envelope = { apiKey: keys[0], timestamp, recvWindow: 3000, payload,
+    signature: createHmac('sha256', syntheticSecret).update(timestamp + keys[0] + '3000' + payload).digest('hex') }
+  const pending = call('submit', { proposalId: last.id, envelope }, cold.token)
+  await tlsPending
+  await call('resume', {}, cold.resumeToken)
+  onReady()
+  assert.equal((await pending).receipt.status, 'REJECTED')
+  assert.equal(writes, 0)
+})
