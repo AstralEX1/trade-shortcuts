@@ -6,7 +6,7 @@ import { test, type TestContext } from 'node:test'
 import { verifyHybridPackInputs } from '../verify-hybrid-pack.ts'
 
 const origin = 'https://hybrid-fixture.example.invalid'
-const manifest = { permissions: [{ name: 'network', whitelist: [origin] }] }
+const manifest = { permissions: [{ name: 'network', whitelist: [origin] }, { name: 'g2-microphone' }] }
 
 function dist(t: TestContext) {
   const root = mkdtempSync(join(tmpdir(), 'hybrid-package-test-'))
@@ -23,6 +23,7 @@ function dist(t: TestContext) {
 test('Hybrid pack inputs have a bundled entry and exactly one expected network origin', t => {
   const root = dist(t)
   assert.doesNotThrow(() => verifyHybridPackInputs(root, manifest, origin))
+  assert.throws(() => verifyHybridPackInputs(root, { permissions: [manifest.permissions[0]] }, origin), /microphone permission/)
   assert.throws(() => verifyHybridPackInputs(root, { permissions: [...manifest.permissions, { name: 'microphone' }] }, origin), /network permission/)
   assert.throws(() => verifyHybridPackInputs(root, manifest, 'https://other.example.invalid'), /network permission/)
 })

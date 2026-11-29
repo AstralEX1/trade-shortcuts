@@ -14,18 +14,15 @@
 <body>
   <main>
     <h1>Trade Shortcuts Privacy Policy</h1>
-    <p>Effective 26 November 2026.</p>
+    <p>Effective 29 November 2026.</p>
     <p>This policy describes how Trade Shortcuts for Even G2 handles information on your phone, on the configured Trade Shortcuts server, and through optional services.</p>
 
     <h2>Connection and device settings</h2>
-    <p>The Even Hub Beta app defaults to the hosted paper demo at <strong>https://ts-demo.31-77-204-20.sslip.io</strong>, which accepts anonymous requests and uses fake exchange data only. Testers with separate access can connect to the private Bybit Testnet backend at <strong>https://ts-bybit.31-77-204-20.sslip.io</strong>. Self-managed builds connect to the server address set by the operator. For private servers, the app stores the server address, access token and preferences such as gesture tips and voice answers in Even Hub storage, with browser local storage as a fallback. The app uses the token to authenticate requests to a private server.</p>
-
+    <p>The hosted Trade Shortcuts app connects to the maintainer's approved HTTPS Testnet relay. The browser Sandbox simulates exchange activity and does not send orders to Bybit. Local paper tools use a separate fake exchange. The app stores preferences and session information locally as needed.</p>
     <h2>Trading data and history</h2>
-    <p>The server evaluates the rules you set and handles positions, orders and fills. It stores shortcuts, preferences, alerts, trade proposals, execution history and audit events in its local database. On a simulated server, exchange data comes from the built-in demo. If an operator configures Bybit Demo Trading or Testnet, the server sends signed requests to Bybit and reads exchange data. Bybit API credentials stay in the server configuration.</p>
-
+    <p>In Personal Testnet, the API secret remains in phone memory as a non-extractable signing key; signed requests and the API key identifier pass through the relay to Bybit Testnet. The relay processes account, position, order and market data, evaluates shortcuts, and stores proposals and execution history. Personal history is tied to the verified Testnet account. In Try Demo the operator holds a separate Testnet key on the server and history is scoped to the guest. Mainnet is disabled. The app does not custody funds.</p>
     <h2>G2 microphone and transcription</h2>
-    <p>When the connected server has voice transcription configured and “Answer alerts by voice” is enabled, the G2 microphone can open for up to ten seconds when an actionable alert appears. After a spoken “yes,” it can listen again briefly for a cancellation during the countdown. The lens shows when it is listening. “Answer alerts by voice” defaults to on and can be turned off in Settings. The judge walkthrough uses touch controls with voice answers off.</p>
-    <p>Captured audio goes to the configured Trade Shortcuts server. The server forwards audio with speech to OpenAI for transcription and returns the interpreted response to the app. The Trade Shortcuts application does not save raw microphone recordings or transcription responses to its database. OpenAI handles data it receives under its own terms and data controls.</p>
+    <p>When voice is available and enabled, G2 microphone audio is captured during a review, cancellation countdown or explicit voice command and sent through the relay to OpenAI for transcription. Voice confirmation is cancellable; gestures remain available. Voice can be disabled in Settings. The application does not store raw recordings or transcription responses in its database. OpenAI handles received data under its own terms and data controls.</p>
     <h2>Retention and contact</h2>
     <p>Persistent server records stay in the server database until the operator removes them. For privacy questions or to request access to or deletion of data held by the hosted demo, contact <a href="mailto:astralex163@gmail.com">astralex163@gmail.com</a>. For a self-managed server, contact its operator.</p>
   </main>
