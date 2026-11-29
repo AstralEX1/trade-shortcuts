@@ -262,3 +262,28 @@ test('malformed Personal monitoring capability cannot create a review or write',
   assert.equal(reservations, 0)
   assert.equal(reduceOnlySignatures, 0)
 })
+
+
+test('Demo onboarding distinguishes foreground loss, stale data and invalid relay data', async () => {
+  const { createPersonalClient } = await import('../src/personal-client.ts')
+  for (const scenario of ['background', 'stale', 'invalid'] as const) {
+    let visible = true
+    let disconnects = 0
+    const client = createPersonalClient({
+      now: () => now, foreground: () => visible, changed: () => {},
+      request: async route => {
+        if (route === 'session') return { token: 'demo-bearer', mode: 'demo' }
+        if (route === 'demo') {
+          if (scenario === 'background') visible = false
+          return { connection: { ...snapshot, observedAt: scenario === 'stale' ? now - 6000 : now, ...(scenario === 'invalid' && { canTrade: 'false' }) } }
+        }
+        if (route === 'disconnect') { disconnects++; return {} }
+        assert.fail('Unexpected route: ' + route)
+      },
+    })
+    await client.tryDemo()
+    assert.equal(client.state.mode, null)
+    assert.equal(disconnects, 1)
+    assert.match(client.state.message, scenario === 'background' ? /Browser window active/ : scenario === 'stale' ? /data is stale/ : /invalid Testnet account data/)
+  }
+})

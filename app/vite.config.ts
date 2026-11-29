@@ -17,6 +17,11 @@ export default defineConfig(({ mode }) => ({
         if (!origin || !origin.startsWith('https://') || new URL(origin).origin !== origin ||
           /(?:^|\.)bybit\.com$/i.test(new URL(origin).hostname)) throw new Error('Personal builds require a dedicated HTTPS relay origin')
       }
+      if (c.command === 'serve' && mode === 'personal' && process.env.HYBRID_DEV_RELAY_ORIGIN) {
+        const relay = new URL(process.env.HYBRID_DEV_RELAY_ORIGIN)
+        if (relay.protocol !== 'https:' || relay.origin !== process.env.HYBRID_DEV_RELAY_ORIGIN ||
+          /(?:^|\.)bybit\.com$/i.test(relay.hostname) || (c.server.host && !['localhost', '127.0.0.1', '::1'].includes(String(c.server.host)))) throw new Error('Hosted Hybrid development requires a dedicated HTTPS relay and loopback binding')
+      }
       if (c.command === 'serve' && c.server.host && (mode === 'paper' || c.env.VITE_APP_TOKEN)) {
         throw new Error('Use the loopback interface for the paper demo or dev credentials. For LAN mode, run the normal dev server with VITE_APP_TOKEN empty.')
       }
@@ -25,7 +30,9 @@ export default defineConfig(({ mode }) => ({
   server: {
     port: 5173, // localhost only; `npm run dev -- --host` opens it to your Wi-Fi for real glasses
     // The app calls its own origin and Vite forwards /api, so the server stays on loopback and no CORS or whitelist is involved.
-    proxy: { '/api': mode === 'personal' ? `http://127.0.0.1:${process.env.PERSONAL_PORT || 8789}`
+    proxy: { '/api': mode === 'personal' ? (process.env.HYBRID_DEV_RELAY_ORIGIN
+      ? { target: process.env.HYBRID_DEV_RELAY_ORIGIN, changeOrigin: true, secure: true, followRedirects: false }
+      : `http://127.0.0.1:${process.env.PERSONAL_PORT || 8789}`)
       : mode === 'paper'
       ? {
           target: `http://127.0.0.1:${process.env.PORT}`,
