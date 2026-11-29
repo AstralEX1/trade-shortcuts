@@ -6,6 +6,8 @@ import type { AddressInfo } from 'node:net'
 import { join, relative, resolve } from 'node:path'
 import { setTimeout as wait } from 'node:timers/promises'
 import { createServer as viteServer, type ViteDevServer } from 'vite'
+import { createDemoSigner } from '../server/src/demo-snapshot.ts'
+import type { PersonalRequest } from '../server/src/personal-bybit.ts'
 import { FakeExchange } from '../server/src/fake-exchange.ts'
 import { createPersonalServer } from '../server/src/personal-http.ts'
 import { createStore } from '../server/src/store.ts'
@@ -14,11 +16,12 @@ const uid = '12345'
 const apiKey = 'synthetic-simulator-key'
 const secret = 'synthetic-simulator-secret'
 const scenario = process.env.PERSONAL_SIM_SCENARIO ?? 'full'
-assert.ok(scenario === 'full' || scenario === 'background', `Unsupported PERSONAL_SIM_SCENARIO: ${scenario}`)
+assert.ok(scenario === 'full' || scenario === 'background' || scenario === 'demo', `Unsupported PERSONAL_SIM_SCENARIO: ${scenario}`)
 const simPort = Number(process.env.PERSONAL_SIM_PORT ?? 9899)
 const simOrigin = 'http://127.0.0.1:' + simPort
 const evidenceDir = resolve(process.env.SIM_EVIDENCE ?? '.server-tmp/hybrid-verification')
-const evidenceName = scenario === 'background' ? 'personal-background' : 'personal-full'
+const demoScenario = scenario === 'demo'
+const evidenceName = demoScenario ? 'demo-full' : 'personal-' + scenario
 const store = createStore(':memory:')
 const ownerStore = createStore(':memory:')
 const phases = new Set<string>()
@@ -27,45 +30,50 @@ let writes = 0
 let orderLinkId = ''
 let executionId = ''
 let reportFill = false
+let personalConnectAttempts = 0
 const reply = (result: unknown) => Response.json({ retCode: 0, result })
 const rows = (list: unknown[]) => reply({ category: 'linear', nextPageCursor: '', list })
 
+async function transmit(request: PersonalRequest) {
+  assert.equal(request.url.origin, 'https://api-testnet.bybit.com')
+  const payload = request.body ?? request.url.search.slice(1)
+  const { headers } = request
+  if (request.url.pathname !== '/v5/market/instruments-info') {
+    assert.equal(headers['X-BAPI-API-KEY'], apiKey)
+    const message = headers['X-BAPI-TIMESTAMP'] + apiKey + '3000' + payload
+    assert.equal(headers['X-BAPI-SIGN'], createHmac('sha256', secret).update(message).digest('hex'))
+  }
+  switch (request.url.pathname) {
+    case '/v5/user/query-api': return reply({ apiKey, readOnly: 0, type: 1, userID: 12345,
+      expiredAt: '1970-01-01T00:00:00Z', permissions: { ContractTrade: ['Order', 'Position'] } })
+    case '/v5/account/info': return reply({ unifiedMarginStatus: 5, marginMode: 'REGULAR_MARGIN', isMasterTrader: false })
+    case '/v5/position/list': return rows([{ symbol: 'BTCUSDT', positionIdx: 0, side: 'Buy', size: '0.004', seq: 12, markPrice: '50000', liqPrice: '49000' }])
+    case '/v5/market/instruments-info': return rows([{ symbol: 'BTCUSDT', status: 'Trading', contractType: 'LinearPerpetual',
+      settleCoin: 'USDT', lotSizeFilter: { qtyStep: '0.001', minOrderQty: '0.001', maxMktOrderQty: '100', minNotionalValue: '5' } }])
+    case '/v5/order/create': {
+      assert.equal(request.canSend?.(), true)
+      const order = JSON.parse(payload)
+      const execution = store.openExecutions()[0]
+      assert.equal(execution?.status, 'SUBMITTING')
+      executionId = execution.id
+      assert.equal(order.qty, '0.004')
+      assert.equal(order.side, 'Sell')
+      assert.equal(order.reduceOnly, true)
+      orderLinkId = order.orderLinkId
+      writes++
+      throw new Error('Fixture: no exchange response after dispatch')
+    }
+    case '/v5/order/realtime': return rows([])
+    case '/v5/order/history': return rows(reportFill ? [{ symbol: 'BTCUSDT', positionIdx: 0, orderType: 'Market',
+      side: 'Sell', reduceOnly: true, qty: '0.004', orderLinkId, orderId: 'simulated-bybit-order',
+      orderStatus: 'Filled', cumExecQty: '0.004', avgPrice: '49900' }] : [])
+    default: assert.fail('Unexpected fixture exchange path')
+  }
+}
+
 const relay = createPersonalServer({
-  store, uid, market: new FakeExchange(), ownerStore: () => ownerStore,
-  async transmit(request) {
-    const payload = request.body ?? request.url.search.slice(1)
-    const { headers } = request
-    if (request.url.pathname !== '/v5/market/instruments-info') {
-      assert.equal(headers['X-BAPI-API-KEY'], apiKey)
-      const message = headers['X-BAPI-TIMESTAMP'] + apiKey + '3000' + payload
-      assert.equal(headers['X-BAPI-SIGN'], createHmac('sha256', secret).update(message).digest('hex'))
-    }
-    switch (request.url.pathname) {
-      case '/v5/user/query-api': return reply({ apiKey, readOnly: 0, type: 1, userID: 12345,
-        expiredAt: '1970-01-01T00:00:00Z', permissions: { ContractTrade: ['Order', 'Position'] } })
-      case '/v5/account/info': return reply({ unifiedMarginStatus: 5, marginMode: 'REGULAR_MARGIN', isMasterTrader: false })
-      case '/v5/position/list': return rows([{ symbol: 'BTCUSDT', positionIdx: 0, side: 'Buy', size: '0.004', seq: 12, markPrice: '50000', liqPrice: '49000' }])
-      case '/v5/market/instruments-info': return rows([{ symbol: 'BTCUSDT', status: 'Trading', contractType: 'LinearPerpetual',
-        settleCoin: 'USDT', lotSizeFilter: { qtyStep: '0.001', minOrderQty: '0.001', maxMktOrderQty: '100', minNotionalValue: '5' } }])
-      case '/v5/order/create': {
-        const order = JSON.parse(payload)
-        const execution = store.openExecutions()[0]
-        assert.equal(execution?.status, 'SUBMITTING')
-        executionId = execution.id
-        assert.equal(order.qty, '0.004')
-        assert.equal(order.side, 'Sell')
-        assert.equal(order.reduceOnly, true)
-        orderLinkId = order.orderLinkId
-        writes++
-        throw new Error('Fixture: no exchange response after dispatch')
-      }
-      case '/v5/order/realtime': return rows([])
-      case '/v5/order/history': return rows(reportFill ? [{ symbol: 'BTCUSDT', positionIdx: 0, orderType: 'Market',
-        side: 'Sell', reduceOnly: true, qty: '0.004', orderLinkId, orderId: 'simulated-bybit-order',
-        orderStatus: 'Filled', cumExecQty: '0.004', avgPrice: '49900' }] : [])
-      default: assert.fail('Unexpected fixture exchange path')
-    }
-  },
+  store, uid, market: new FakeExchange(), ownerStore: () => ownerStore, transmit,
+  ...(demoScenario && { demoSigner: createDemoSigner(apiKey, secret, { transmit }) }),
 })
 
 const browserFixture = `
@@ -91,7 +99,14 @@ setInterval(() => {
     if (phase) signal(phase)
   }
   if (!document.hidden && !document.hasFocus()) window.focus()
-  if (!submitted && button('personal-connect')?.disabled === false) {
+  if (!submitted && scenario === 'demo' && button('personal-demo')?.disabled === false) {
+    submitted = true
+    if (button('personal-key').value || button('personal-secret').value) return
+    button('personal-demo').click()
+    signal('demo-started')
+    signal(document.hidden || !document.hasFocus() ? 'started-unfocused' : 'started-focused')
+  }
+  if (!submitted && scenario !== 'demo' && button('personal-connect')?.disabled === false) {
     submitted = true
     button('personal-key').value = ${JSON.stringify(apiKey)}
     button('personal-secret').value = ${JSON.stringify(secret)}
@@ -99,7 +114,13 @@ setInterval(() => {
     signal('crypto')
     signal(document.hidden || !document.hasFocus() ? 'started-unfocused' : 'started-focused')
   }
-  if (step === 0 && read('personal-status') === 'Testnet connected') {
+  if (scenario === 'demo' && step === 0 && status === 'Shared Testnet account connected' &&
+    read('personal-history').includes('No receipts in this session') && button('personal-review')?.disabled === false) {
+    step = 4
+    signal('demo-connected-empty-history')
+    button('personal-review').click()
+  }
+  if (scenario !== 'demo' && step === 0 && status === 'Testnet connected') {
     const open = byText('a', 'Open Shortcuts')
     if (open && !open.hidden) { step = 1; open.click() }
   }
@@ -117,7 +138,7 @@ setInterval(() => {
   }
   if (step === 4 && read('preview').includes('> Dismiss')) {
     step = 5
-    signal('automatic-review')
+    signal(scenario === 'demo' ? 'demo-review' : 'automatic-review')
     if (scenario === 'background') {
       // The simulator cannot background a WebView; blur exercises the same lifecycle fence.
       window.dispatchEvent(new Event('blur'))
@@ -227,7 +248,8 @@ try {
   })
   // Drop the first submit reply after the relay has already journaled the unknown outcome.
   relay.prependListener('request', (req, res) => {
-    if (req.url !== '/api/v1/personal/submit') return
+    if (req.url === '/api/v1/personal/connect-ticket') personalConnectAttempts++
+    if (req.url !== (demoScenario ? '/api/v1/personal/demo-confirm' : '/api/v1/personal/submit')) return
     const finish = res.end.bind(res)
     res.end = ((body: unknown) => {
       if (writes === 1) { req.socket.destroy(); return res }
@@ -243,8 +265,9 @@ try {
     assert.ok(res.ok)
   }
   await until('WebView start', () => phases.has('started-focused') || phases.has('started-unfocused'), 40_000)
-  await until('WebView diagnostics', () => phases.has('crypto'))
-  await until('automatic rule review', () => phases.has('automatic-review'), 40_000)
+  await until('WebView onboarding', () => phases.has(demoScenario ? 'demo-started' : 'crypto'))
+  const firstReview = demoScenario ? 'demo-review' : 'automatic-review'
+  await until('first review', () => phases.has(firstReview), 40_000)
   await wait(1400)
   if (scenario === 'background') {
     await saveScreenshot('background-review')
@@ -254,7 +277,7 @@ try {
     outcome = 'passed'
     console.log('Personal background simulator passed: automatic review was invalidated on blur with zero writes.')
   } else {
-    await saveScreenshot('automatic-review')
+    await saveScreenshot(firstReview)
     await input('click')
     await until('dismissed History entry', () => phases.has('dismissed'))
     assert.equal(writes, 0)
@@ -282,7 +305,11 @@ try {
     await saveScreenshot('filled-receipt')
     await saveScreenshot('history', 'webview')
     outcome = 'passed'
-    console.log('Personal simulator passed: automatic rule, Dismiss (0 writes), duplicate tap and lost reply (1 write), unknown → verified History fill.')
+    if (demoScenario) {
+      assert.equal(personalConnectAttempts, 0)
+      assert.ok(phases.has('demo-connected-empty-history'))
+    }
+    console.log(`${demoScenario ? 'Try Demo' : 'Personal'} simulator passed: Dismiss (0 writes), duplicate tap and lost reply (1 write), unknown → verified History fill.`)
   }
   capturedConsole = await consoleEntries()
   const unexpected = capturedConsole.filter(e => /\[(?:uncaught|unhandledrejection)\]/.test(e.message ?? ''))
@@ -305,7 +332,7 @@ try {
     orderLinkId: e.terms.type === 'order' ? e.terms.orderLinkId : undefined }))
   await writeFile(join(evidenceDir, `${evidenceName}-journal.json`), JSON.stringify(journal, null, 2) + '\n')
   await writeFile(join(evidenceDir, `${evidenceName}-summary.json`), JSON.stringify({
-    scenario, outcome, failureKind: failureKind || undefined, phases: [...phases], writes,
+    scenario, outcome, failureKind: failureKind || undefined, phases: [...phases], writes, personalConnectAttempts,
     orderLinkIdPresent: !!orderLinkId, screenshots,
     console: { entries: capturedConsole.length,
       fetchFailures: capturedConsole.filter(e => /^\[fetch\]/.test(e.message ?? '')).length,
