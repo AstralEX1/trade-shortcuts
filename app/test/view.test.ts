@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { voiceConfirmable, keepExpired, screen, tipsShown, lensWhy, previewText, alignRight, fit, iconOf, pnlText, sizeText, INNER_PX, type Outcome, type Screen, type View } from '../src/view.ts'
+import { voiceConfirmable, keepExpired, screen, personalScreen, tipsShown, lensWhy, previewText, alignRight, fit, iconOf, pnlText, sizeText, INNER_PX, type Outcome, type Screen, type View } from '../src/view.ts'
 import { getTextWidth } from '@evenrealities/pretext'
 import type { Execution, ExecutionStatus, Position, Proposal, ServerState, Terms } from '../../server/src/types.ts'
 import type { ConditionType } from '../../server/src/registry.ts'
@@ -608,4 +608,19 @@ test('voice confirmation never bypasses exposure review, picks, stale data or no
   assert.equal(voiceConfirmable(alertOf({ id: 'o2', terms: OPEN, picks: { sizes: [100, 200], leverages: [2, 5] } }, { positions: [] }, { review: 'o2' })), false)
   assert.equal(voiceConfirmable(alertOf({}, { error: 'stale' })), false)
   assert.equal(voiceConfirmable(result({ execution: exec('FILLED') })), false)
+})
+
+
+test('Shared Testnet opens all real position rows without arming a trade', () => {
+  const demoState = st({ positions: [pos(), pos({ symbol: 'ETHUSDT' }), pos({ symbol: 'SOLUSDT' })], card: card() })
+  const sc = personalScreen({ mode: 'demo', demoState, demoWritable: true, review: null, cursor: undefined, status: '' })
+  assert.equal(sc.layout, 'main')
+  assert.match(sc.text.top, /Shared Testnet · 3 positions/)
+  assert.deepEqual(rows(sc).map(r => r[0]).sort(), ['BTC long', 'ETH long', 'SOL long'])
+  assert.equal(sc.card, null)
+  assert.deepEqual(sc.choices, [])
+  assert.match(sc.text.hint, /Review BTC close on phone/)
+  const flat = personalScreen({ mode: 'demo', demoState: st({ positions: [] }), review: null, cursor: undefined, status: '' })
+  assert.match(flat.text.top, /no open positions/)
+  assert.deepEqual(flat.choices, [])
 })
