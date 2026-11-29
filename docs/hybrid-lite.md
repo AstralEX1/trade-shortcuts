@@ -69,13 +69,19 @@ sequenceDiagram
     participant R as Restricted relay
     participant B as Bybit Testnet
     participant C as Account state and rule engine
+    participant S as Owner SQLite store
+    P->>C: Submit scoped rule edits
+    C->>S: Validate and save the rule revision
     P->>P: Choose allowed reads and sign locally
     P->>R: Authenticated read cycle with signed requests
     R->>B: Check slot and forward exact bytes
     B-->>R: Account rows and pagination
     R->>C: Normalized account snapshot with freshness by source
+    R-->>P: Projected observations and freshness
     C->>B: Unsigned public prices and instruments
+    S-->>C: Owner rules, settings and trigger state
     C->>C: Calculate metrics and evaluate owner rules
+    C->>S: Save trigger state and proposal history
     P->>C: Poll current proposals
     C-->>P: Immutable action, rule version and expiry
 ```
