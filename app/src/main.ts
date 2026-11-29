@@ -937,7 +937,8 @@ async function dismissCard(card: Proposal) {
 }
 
 async function confirmCard(card: Proposal, voiceAttempt?: number) {
-  const o: Outcome = { card } // Sent, until the server answers
+  const originLayout = current().layout === 'review' ? 'review' : 'alert'
+  const o: Outcome = { card, originLayout } // Sent, until the server answers
   outcome = o
   execId = ''
   doneAt = 0

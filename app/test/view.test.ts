@@ -454,12 +454,17 @@ test('result: cancelled remainder stays visible when the final position receipt 
   const partial = exec('PARTIALLY_FILLED_CANCELLED', { filledQty: 0.015, avgPrice: 61000 })
   const before = result({ execution: partial })
   assert.equal(before.icon, 'half')
-  assert.equal(before.text.ask, 'Remainder cancelled')
-  assert.equal(before.text.terms, 'Filled 0.015 of 0.025 BTC · avg 61,000')
+  assert.equal(before.layout, 'alert')
+  assert.equal(before.text.who, 'Remainder cancelled')
+  assert.equal(before.text.why, 'Filled 0.015 of 0.025 BTC · avg 61,000')
   assert.deepEqual(before.choices, ['close'])
   const after = result({ execution: { ...partial, receipt: '0.05 → 0.035 BTC' } })
-  assert.equal(after.text.ask, 'Remainder cancelled')
-  assert.equal(after.text.terms, 'Filled 0.015 of 0.025 BTC · avg 61,000\n0.05 → 0.035 BTC')
+  assert.equal(after.layout, before.layout)
+  assert.equal(after.key, before.key)
+  assert.equal(after.text.who, 'Remainder cancelled')
+  assert.equal(after.text.why, before.text.why)
+  assert.equal(after.text.opt2, '0.05 → 0.035 BTC')
+  assert.deepEqual(after.choices, ['close'])
 })
 
 test('result: the exchange status, then OK', () => {
@@ -488,7 +493,7 @@ test('result: the exchange status, then OK', () => {
     assert.equal(sc.card, null) // a tap on a result answers no proposal
   }
   const rejected = result({ execution: exec('REJECTED', { message: 'below 0.001 BTC' }) })
-  assert.deepEqual([rejected.layout, rejected.text.terms, rejected.text.opt2], ['review', 'Rejected by Bybit\nbelow 0.001 BTC', '']) // the reason in the frame
+  assert.deepEqual([rejected.layout, rejected.text.why, rejected.text.opt2], ['alert', 'Rejected by Bybit', 'below 0.001 BTC'])
 })
 
 test('an expired card stays up only while nothing newer is waiting', () => {
@@ -515,11 +520,12 @@ test('result: stays on the same page as its alert, so the lens only updates text
   assert.equal(sc.at, 0)
 })
 
-test('result: the receipt joins the frame once the server has it; under the frame only OK', () => {
+test('result: the receipt appears below the unchanged frame without becoming a choice', () => {
   const filled = { filledQty: 0.025, avgPrice: 61180 }
   const sc = result({ execution: exec('FILLED', { ...filled, receipt: '0.05 → 0.025 BTC · liq 2.5% → 4.1%' }) })
-  assert.deepEqual([sc.layout, sc.text.ask, sc.text.terms], ['review', 'BTC long', 'Closed 0.025 BTC · avg 61,180\n0.05 → 0.025 BTC · liq 2.5% → 4.1%'])
-  assert.deepEqual([sc.text.opt1, sc.text.opt2], ['> OK', ''])
+  assert.deepEqual([sc.layout, sc.text.who, sc.text.why], ['alert', 'BTC long', 'Closed 0.025 BTC · avg 61,180'])
+  assert.deepEqual([sc.text.opt1, sc.text.opt2], ['> OK', '0.05 → 0.025 BTC · liq 2.5% → 4.1%'])
+  assert.equal(sc.tone.opt2, 2)
   assert.deepEqual(sc.choices, ['close']) // a line, not a second choice
   assert.equal(sc.key, result({ execution: exec('FILLED', filled) }).key) // same key: the cursor stays on OK
   assert.equal(result({ execution: exec('FILLED', filled) }).layout, 'alert')
@@ -580,4 +586,16 @@ test('phone preview lists the same lines', () => {
   assert.equal(previewText(screen(st(), { hints: true })), 'Bybit Demo · 1 position\n▶ BTC long               0.05  61,240  ▼ 4.2%  liq 5.9%\n\ntap: details · tap, hold: menu · double tap: exit')
   assert.equal(previewText(alertOf({}, { pending: 2 })), 'BTC long   1/2\n3.2% to liquidation\n\n> Dismiss\n   Close 50% · 0.025 BTC\n\nswipe: choose · tap: dismiss')
   assert.equal(previewText(result({})), 'BTC long\nSent\n\nwaiting for Bybit · double tap: hide')
+})
+
+
+test('result: a reviewed exposure-increasing order retains its review frame throughout execution', () => {
+  const c = { id: 'o1', terms: OPEN }
+  const before = alertOf(c, { positions: [] }, { review: 'o1' })
+  for (const execution of [undefined, exec('ACKNOWLEDGED', { terms: OPEN }), exec('FILLED', { terms: OPEN, filledQty: 0.0055, avgPrice: 90100, receipt: 'Position opened' }), exec('REJECTED', { terms: OPEN, message: 'Insufficient margin' })]) {
+    const after = result({ originLayout: 'review', execution }, c)
+    assert.equal(after.layout, before.layout)
+    assert.equal(after.key, before.key)
+    assert.equal(after.card, null)
+  }
 })

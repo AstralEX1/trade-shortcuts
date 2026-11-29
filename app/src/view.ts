@@ -49,6 +49,7 @@ export type RenderedAlert = { id: string; actionable: boolean }
 /** What became of the card the lens answered, or lost before an answer. On the lens until OK or Dismiss. */
 export interface Outcome {
   card: Proposal
+  originLayout?: 'alert' | 'review'
   /** From the server once the confirm made one, polled until final */
   execution?: Execution
   /** The server's answer when it made no execution: "Expired, nothing sent" */
@@ -488,19 +489,21 @@ function told(o: Outcome): [IconName, string, string?] {
 function result(o: Outcome, v: View): Screen {
   const [icon, why, label] = told(o)
   const e = o.execution
-  // What changed on the position (a receipt, a poll later) or why Bybit refused is part of the result, so it goes in the frame:
-  // the taller review frame takes it as a second line. Under the frame there are only choices.
   const extra = e?.status === 'REJECTED' ? e.message : label ? e?.receipt : ''
-  const rest = {
-    key: `alert:${o.card.id}`, card: null, icon,
-    labels: label ? [label] : [], choices: label ? ['close' as const] : [],
+  const remainder = e?.status === 'PARTIALLY_FILLED_CANCELLED'
+  const layout = o.originLayout ?? 'alert'
+  const status = remainder ? 'Remainder cancelled' : o.card.who
+  const sc = framed({
+    layout, key: `${layout}:${o.card.id}`, card: null, icon,
+    head: layout === 'review' ? { ask: status, terms: why } : { who: status, why, queue: '' },
+    labels: label ? [label] : [], choices: label ? ['close'] : [],
     hint: () => (label ? `tap: ${label === 'OK' ? label : label.toLowerCase()}` : 'waiting for Bybit · double tap: hide'),
+  }, v)
+  if (extra) {
+    sc.text.opt2 = fit(extra, INNER_PX.opt2)
+    sc.tone.opt2 = 2
   }
-  if (e?.status === 'PARTIALLY_FILLED_CANCELLED') return framed({ ...rest, layout: 'review',
-    head: { ask: 'Remainder cancelled', terms: [why, extra].filter(Boolean).join('\n') } }, v)
-  return extra
-    ? framed({ ...rest, layout: 'review', head: { ask: o.card.who, terms: `${why}\n${extra}` } }, v)
-    : framed({ ...rest, layout: 'alert', head: { who: o.card.who, why, queue: '' } }, v)
+  return sc
 }
 
 /**
