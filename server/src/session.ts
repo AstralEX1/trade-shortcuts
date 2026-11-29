@@ -89,7 +89,7 @@ const asStates = (items: Condition[]): Condition[] => items.flatMap((c): Conditi
     : c.type === 'PRICE' && c.operator === 'DOWN_CROSS' ? [{ ...c, operator: 'LTE' }]
     : [c])
 
-export function createSession(ex: Exchange, store: Store, clock: () => number = Date.now, route?: Route, monitorOnly = false): Session {
+export function createSession(ex: Exchange, store: Store, clock: () => number = Date.now, route?: Route, monitorOnly = false, requireFresh = false): Session {
   const startedAt = clock()
   let positions: Position[] = []
   let orders: Order[] = []
@@ -362,7 +362,7 @@ export function createSession(ex: Exchange, store: Store, clock: () => number = 
       // A close or partial close changes the balance: refresh it now, not in 10 s.
       const positionsKey = ps.map(p => `${p.symbol}:${p.positionIdx}:${p.size}`).sort().join()
       if (now - lastSlow >= SLOW_POLL_MS || positionsKey !== lastPositionsKey) {
-        balance = await ex.balance().catch(() => monitorOnly ? null : balance)
+        balance = await ex.balance().catch(() => monitorOnly || requireFresh ? null : balance)
         lastSlow = monitorOnly && !balance ? -Infinity : now
         lastPositionsKey = positionsKey
       }
@@ -379,7 +379,7 @@ export function createSession(ex: Exchange, store: Store, clock: () => number = 
     }
 
     // Prices of every watched symbol; one bad symbol must not stop the others.
-    const symbols = [...new Set([...positions.map(p => p.symbol), ...rules.flatMap(r => ('symbol' in r.scope ? [r.scope.symbol] : []))])]
+    const symbols = [...new Set([...positions.map(p => p.symbol), ...orders.map(o => o.symbol), ...rules.flatMap(r => ('symbol' in r.scope ? [r.scope.symbol] : r.scope.type === 'COIN_POSITIONS' ? r.scope.symbols : []))])]
     const got = await Promise.allSettled(symbols.map(s => ex.ticker(s)))
     prevQuotes = gap ? {} : quotes
     quotes = {}
@@ -563,7 +563,7 @@ export function createSession(ex: Exchange, store: Store, clock: () => number = 
         onByPosition[key] = enabled.filter(r =>
           targetsOf(r, positions, orders).some(t => t.position?.symbol === p.symbol && t.position.positionIdx === p.positionIdx)).length
       }
-      const available = !monitorOnly || privateComplete && clock() - updatedAt <= STALE_MS
+      const available = (!monitorOnly && !requireFresh) || privateComplete && clock() - updatedAt <= STALE_MS
       return {
         positions: available ? positions : [],
         balance: available ? balance : null,

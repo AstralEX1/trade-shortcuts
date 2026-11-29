@@ -4,6 +4,7 @@ import { STARTER_RULES, TEMPLATES, type Template } from './registry.ts'
 import { createSession } from './session.ts'
 import type { Store } from './store.ts'
 import { personalRuleSupported } from './personal-rules.ts'
+import type { createEngineBroker } from './engine-broker.ts'
 import type { Exchange } from './types.ts'
 import type { HybridMarket, HybridPrivateReads } from './hybrid-reads.ts'
 
@@ -19,19 +20,19 @@ const personalTemplates: Template[] = TEMPLATES.filter(t => t.draft.action.type 
   t.draft.conditions.items.every(c => c.type === 'NEAR_LIQUIDATION' || c.type === 'PROFIT' || c.type === 'LOSS'))
 
 export function ownerApi(
-  store: Store, clock: () => number, active: () => boolean, market?: HybridMarket, reader?: HybridPrivateReads, personal = false,
+  store: Store, clock: () => number, active: () => boolean, market?: HybridMarket, reader?: HybridPrivateReads, personal = false, full?: { exchange: Exchange; broker: ReturnType<typeof createEngineBroker> },
 ) {
-  if (!personal) store.seed(STARTER_RULES)
+  if (!personal || full) store.seed(STARTER_RULES)
   const notifier = createNotifier({ store, clock })
-  const session = createSession({ ...offline, ...market, ...reader }, store, clock, notifier.route, !!reader)
+  const session = createSession(full?.exchange ?? { ...offline, ...market, ...reader }, store, clock, notifier.route, !!reader && !full, !!full)
   const handle = createApiHandler({
     session, store, notifier, token: '',
-    source: reader ? 'Shared Testnet account · notification monitoring' : 'Testnet · monitoring paused',
-  }, { active, ...(personal && { supports: personalRuleSupported, templates: personalTemplates }) })
+    source: full ? 'Personal Testnet' : reader ? 'Shared Testnet account · notification monitoring' : 'Testnet · monitoring paused',
+  }, { active, ...(full ? { fullEngine: true, confirm: (p, run) => p.status !== 'PENDING' || p.simulated ? run() : full.broker.confirm(p, run) } : personal ? { supports: personalRuleSupported, templates: personalTemplates } : {}) })
   let reading: Promise<void> | undefined
   let readAt = -Infinity
   const refresh = () => {
-    if (!reader || !active()) return
+    if ((!reader && !full) || !active()) return
     if (reading) return reading
     if (clock() - readAt < 2000) return
     readAt = clock()
@@ -40,12 +41,13 @@ export function ownerApi(
     return next
   }
   return {
-    store,
+    store, broker: full?.broker,
     async handle(req: Parameters<typeof handle>[0], res: Parameters<typeof handle>[1]) {
       if (req.method === 'GET' && /^\/api\/(?:state|notifications|positions|orders\/open)(?:\?|$)/.test(req.url ?? '')) await refresh()
       return handle(req, res)
     },
     close() {
+      full?.broker.close()
       if (reading) void reading.then(store.close, store.close)
       else store.close()
     },

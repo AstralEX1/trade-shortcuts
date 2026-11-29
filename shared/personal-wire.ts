@@ -1,3 +1,4 @@
+import { encodeEngineRequest, type EngineRequest } from './engine-wire.ts'
 export const PERSONAL_SYMBOL = 'BTCUSDT'
 export const PERSONAL_WINDOW_MS = 3000
 export const PERSONAL_SLIPPAGE = '0.50'
@@ -5,6 +6,7 @@ export const PERSONAL_MAX_QTY = '0.01'
 
 export type PersonalSide = 'Buy' | 'Sell'
 export type PersonalOperation =
+  | { kind: 'engine'; request: EngineRequest }
   | { kind: 'keyInfo' | 'accountInfo' | 'instruments' | 'wallet' }
   | { kind: 'positions'; symbol: typeof PERSONAL_SYMBOL; cursor?: string }
   | { kind: 'orderByRef' | 'orderHistory'; symbol: typeof PERSONAL_SYMBOL; orderLinkId: string }
@@ -25,6 +27,7 @@ export const PERSONAL_PATH = {
 } as const
 
 export function encodeOperation(op: PersonalOperation): { method: 'GET' | 'POST'; path: string; payload: string } {
+  if (op.kind === 'engine') return encodeEngineRequest(op.request)
   const path = PERSONAL_PATH[op.kind]
   switch (op.kind) {
     case 'keyInfo':
@@ -69,7 +72,7 @@ export type PersonalPosition = {
 }
 export type PersonalSnapshot = {
   account: string; observedAt: number; position: PersonalPosition | null
-  canTrade?: boolean; canMonitor?: boolean; canMonitorBalance?: boolean
+  canTrade?: boolean; canMonitor?: boolean; canMonitorBalance?: boolean; fullEngine?: boolean
 }
 export type PersonalBalance = { equity: number; available: number; observedAt: number }
 export type PersonalMonitorTicket = PersonalTicket & { withBalance?: true }

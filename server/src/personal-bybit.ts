@@ -7,7 +7,7 @@ import { assertTestnet } from './bybit.ts'
 const ORIGIN = 'https://api-testnet.bybit.com'
 assertTestnet(ORIGIN)
 const UNAVAILABLE = 'Bybit Testnet unavailable'
-const MAX_RESPONSE_BYTES = 128 * 1024
+const MAX_RESPONSE_BYTES = 512 * 1024
 const nonPublic = new BlockList()
 for (const [prefix, bits] of [
   ['0.0.0.0', 8], ['10.0.0.0', 8], ['100.64.0.0', 10], ['127.0.0.0', 8], ['169.254.0.0', 16],

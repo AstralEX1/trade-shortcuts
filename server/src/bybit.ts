@@ -66,6 +66,7 @@ export function createBybit(o: {
   key: string; secret: string; base: string
   fetch?: typeof fetch; now?: () => number; sleep?: (ms: number) => Promise<void>
   completePrivateReads?: boolean; readOnly?: boolean
+  privateCall?: (method: 'GET' | 'POST', path: string, params: Params) => Promise<unknown>
 }): Exchange {
   assertTestnet(o.base)
   const doFetch = o.fetch ?? fetch
@@ -78,6 +79,7 @@ export function createBybit(o: {
   async function call<T>(method: 'GET' | 'POST', path: string, params: Params): Promise<T> {
     const publicRead = method === 'GET' && PUBLIC_GET.has(path)
     if (method === 'POST' && o.readOnly) throw rejected('Bybit writes are disabled')
+    if (!publicRead && o.privateCall) return await o.privateCall(method, path, params) as T
     if (!publicRead && (!o.key || !o.secret)) throw rejected('Bybit private credentials are unavailable')
     const query = method === 'GET' ? new URLSearchParams(Object.entries(params).map(([k, v]) => [k, String(v)])).toString() : ''
     // Built once: a resend carries the same orderLinkId, so Bybit cannot run it twice.

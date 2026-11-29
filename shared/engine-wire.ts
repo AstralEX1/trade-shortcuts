@@ -75,10 +75,11 @@ export function engineWrites(p: Pick<Proposal, 'terms' | 'targetKey' | 'picks' |
     case 'cancel': return [post('/v5/order/cancel', { ...base, orderId: t.orderId })]
   }
 }
+const normalizeDecimal = (v: Param) => String(v).replace(/(\.\d*?)0+$/, '$1').replace(/\.$/, '')
 const numeric = new Set(['qty','stopLoss','takeProfit','margin','buyLeverage','sellLeverage'])
 export function sameEngineWrite(a: EngineRequest, b: EngineRequest) {
   return validEngineRequest(a) && validEngineRequest(b) && a.method === 'POST' && b.method === 'POST' && a.path === b.path &&
     Object.keys(a.params).length === Object.keys(b.params).length &&
-    Object.entries(a.params).every(([k,v]) => Object.hasOwn(b.params,k) && (numeric.has(k) ? Number(v) === Number(b.params[k]) : v === b.params[k]))
+    Object.entries(a.params).every(([k,v]) => Object.hasOwn(b.params,k) && (numeric.has(k) ? normalizeDecimal(v) === normalizeDecimal(b.params[k]) : v === b.params[k]))
 }
 export type EngineJob = { id: string; request: EngineRequest; issuedAt: number; expiresAt: number; proposalId?: string }

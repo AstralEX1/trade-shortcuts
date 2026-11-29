@@ -24,7 +24,7 @@ const base = 'https://api-testnet.bybit.com'
 const relay = createPersonalServer({
   market: createBybit({ base, key: '', secret: '', readOnly: true }),
   demoReader: key && secret ? createBybit({ base, key, secret, completePrivateReads: true, readOnly: true }) : undefined,
-  store, relayIp, demoSigner: key && secret ? createDemoSigner(key, secret, { relayIp }) : undefined,
+  store, relayIp, fullEngine: true, demoSigner: key && secret ? createDemoSigner(key, secret, { relayIp }) : undefined,
   demoWritesEnabled: () => demoWritesEnabled,
   ownerStore: owner => createStore(join(root, 'owners', owner + '.db')),
 })
