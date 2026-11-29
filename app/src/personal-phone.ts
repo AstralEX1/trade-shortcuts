@@ -40,14 +40,13 @@ export function mountPersonalPhone(root: HTMLElement, client: ReturnType<typeof 
   const key = h('input', { id: 'personal-key', class: 'row__input', type: 'text', autocomplete: 'off',
     autocapitalize: 'none', autocorrect: 'off', spellcheck: 'false', maxlength: 128, disabled: true })
   const secret = h('input', { id: 'personal-secret', class: 'row__input', type: 'password', autocomplete: 'off', maxlength: 256, disabled: true })
-  const connect = h('button', { id: 'personal-connect', class: 'row--btn is-accent', type: 'submit', disabled: true }, 'Connect Bybit Testnet')
-  const demo = h('button', { id: 'personal-demo', class: 'row--btn', type: 'button', disabled: true }, 'Try Demo')
-  const replace = h('button', { id: 'personal-replace', class: 'row--btn', type: 'button', hidden: true, disabled: true }, 'Replace previous signer')
+  const connect = h('button', { id: 'personal-connect', class: 'pill-btn pill-btn--accent', type: 'submit', disabled: true }, 'Connect Bybit Testnet')
+  const demo = h('button', { id: 'personal-demo', class: 'pill-btn pill-btn--outline', type: 'button', disabled: true, 'aria-label': 'Try Demo using the shared Testnet account' }, 'Try Demo')
+  const replace = h('button', { id: 'personal-replace', class: 'pill-btn', type: 'button', hidden: true, disabled: true }, 'Replace previous signer')
   const form = h('form', { class: 'group', autocomplete: 'off' },
     h('label', { class: 'row row--field' }, h('span', {}, 'API Key'), key),
     h('label', { class: 'row row--field' }, h('span', {}, 'API Secret'), secret),
-    h('div', { class: 'row' }, connect, replace),
-    h('div', { class: 'row' }, h('span', {}, 'Shared Testnet account'), demo))
+    h('div', { class: 'personal-onboarding-actions' }, connect, replace, demo))
   const shortcuts = h('a', { class: 'row--btn', href: '#/', hidden: true }, 'Open Shortcuts')
   const review = h('button', { id: 'personal-review', class: 'row--btn is-accent', type: 'button' }, 'Review close on G2')
   const reconnect = h('button', { class: 'row--btn', type: 'button' }, 'Reconnect session')
