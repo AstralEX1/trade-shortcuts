@@ -44,5 +44,6 @@ export async function transcribe(pcm: Uint8Array, key: string, doFetch: typeof f
   const res = await doFetch(URL, { method: 'POST', headers: { Authorization: `Bearer ${key}` }, body: form, signal: AbortSignal.timeout(TIMEOUT_MS) })
   const json = (await res.json().catch(() => ({}))) as { text?: string; error?: { message?: string } }
   if (!res.ok) throw new Error(json.error?.message ?? `HTTP ${res.status}`)
-  return json.text ?? ''
+  if (typeof json?.text !== 'string') throw new Error('Invalid transcription response')
+  return json.text
 }

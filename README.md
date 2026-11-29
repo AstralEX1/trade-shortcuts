@@ -53,7 +53,7 @@ Hybrid Testnet keeps the Personal API secret on the phone. Cloud processes accou
 | Personal Testnet | Original 13 conditions, 10 actions and 12 templates; USDT linear derivatives, UTA 2.0 cross/isolated; local signing |
 | Try Demo | Shared operator-prepared Testnet position, separate guest history |
 
-Personal uses the original rule engine, editor, proposal review and History. Demo remains a bounded shared-account close trial. Monitoring requires a foreground signer; voice confirmation is available in Hybrid when the private relay has `OPENAI_API_KEY` configured; actual audio and installed-device behavior still require qualification. A private HTTPS relay and installed package are required for an authenticated trial. Automated fixture tests do not qualify physical G2/R1, installed iOS/Android or authenticated live Testnet execution. Mainnet is disabled. [Hybrid testing instructions](docs/judge-testing.md#hybrid-lite-testnet-rehearsal-private-pilot).
+Personal uses the original rule engine, editor, proposal review and History. Demo remains a bounded shared-account close trial. Monitoring requires a foreground signer; voice confirmation is available in Hybrid when the private relay has `HYBRID_VOICE_ENABLED=1` and `OPENAI_API_KEY` configured; actual audio and installed-device behavior still require qualification. A private HTTPS relay and installed package are required for an authenticated trial. Automated fixture tests do not qualify physical G2/R1, installed iOS/Android or authenticated live Testnet execution. Mainnet is disabled. [Hybrid testing instructions](docs/judge-testing.md#hybrid-lite-testnet-rehearsal-private-pilot).
 
 ## Stack
 

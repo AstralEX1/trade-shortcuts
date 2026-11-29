@@ -3,6 +3,7 @@ name: Sandbox judge browser evidence
 on:
   push:
     branches:
+      - main
       - feat/hybrid-voice-confirmation
   workflow_dispatch:
 

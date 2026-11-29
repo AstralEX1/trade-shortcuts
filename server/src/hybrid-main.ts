@@ -25,7 +25,8 @@ const root = fileURLToPath(new URL('../data/hybrid-v2/', import.meta.url))
 mkdirSync(root, { recursive: true, mode: 0o700 })
 const store = createStore(join(root, 'sessions.db'))
 const base = 'https://api-testnet.bybit.com'
-const openaiKey = process.env.OPENAI_API_KEY
+const voiceEnabled = process.env.HYBRID_VOICE_ENABLED === '1'
+const openaiKey = voiceEnabled ? process.env.OPENAI_API_KEY : undefined
 const relay = createPersonalServer({
   market: createBybit({ base, key: '', secret: '', readOnly: true }),
   demoReader: key && secret ? createBybit({ base, key, secret, completePrivateReads: true, readOnly: true }) : undefined,
@@ -34,7 +35,7 @@ const relay = createPersonalServer({
   personalWritesEnabled: () => personalWritesEnabled,
   ownerStore: owner => createStore(join(root, 'owners', owner + '.db')),
 })
-relay.listen(port, '127.0.0.1', () => console.log('Hybrid Testnet relay listening on loopback port ' + port))
+relay.listen(port, '127.0.0.1', () => console.log('Hybrid Testnet relay listening on loopback port ' + port + ' · voice ' + (openaiKey ? 'on' : 'off')))
 function pauseTrading() {
   personalWritesEnabled = false
   demoWritesEnabled = false

@@ -48,3 +48,11 @@ test('loud: silence and hiss stay home, speech-level audio goes out', () => {
   short.set(tone(3000), 16_000)
   assert.equal(loud(short), true)
 })
+
+
+test('transcribe rejects malformed successful responses', async () => {
+  for (const body of ['not JSON', '{}', '{"text":null}', '{"text":42}', 'null']) {
+    const fake = (async () => new Response(body)) as typeof fetch
+    await assert.rejects(transcribe(new Uint8Array(3200), 'fixture', fake), /Invalid transcription response/)
+  }
+})

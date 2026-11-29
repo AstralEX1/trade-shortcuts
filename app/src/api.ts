@@ -1,4 +1,5 @@
 /// <reference types="vite/client" />
+import { parseVoiceReply } from './voice-confirmation.ts'
 import type { AlertDetails, AlertRecord, Candle, Execution, ExecutionStatus, Order, Position, ServerState, Settings } from '../../server/src/types.ts'
 import type { catalog, ShortcutRule, Template } from '../../server/src/registry.ts'
 import type { EditableShortcut, Validation } from '../../server/src/validate.ts'
@@ -128,7 +129,7 @@ export const getProposalExecution = (proposalId: string) => request<Execution>('
 export const command = (kind: Command, position?: { symbol: string; positionIdx: number }, source?: 'voice') =>
   request<Reply>('POST', '/api/command', { command: kind, position, source })
 /** Transcript plus the two readings the server made. `answer` is yes or no. `close` is a whole-phrase close from Speak. */
-export const voice = (pcm: Uint8Array) => request<{ heard: string; answer: 'yes' | 'no' | null; close: { all: boolean; coin?: string } | null }>('POST', '/api/voice', pcm, VOICE_TIMEOUT_MS)
+export const voice = (pcm: Uint8Array) => request<unknown>('POST', '/api/voice', pcm, VOICE_TIMEOUT_MS).then(parseVoiceReply)
 
 export type Catalog = ReturnType<typeof catalog>
 /** A Shortcuts tile: the rule plus its derived title and When/Do summaries (home shows logo + title). */

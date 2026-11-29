@@ -17,6 +17,7 @@ import type { Candle, ExecutionStatus, Proposal, ServerState } from '../../serve
 import type { Command } from '../../server/src/session.ts'
 import { CARD_SETTLE_MS, keepExpired, previewText, screen, personalScreen, voiceConfirmable, rankPositions, clampFocus, type Layout, type Outcome, type RenderedAlert, type Screen } from './view.ts'
 import * as api from './api.ts'
+import { cancellationCleared, countdownDecision } from './voice-confirmation.ts'
 import { png, svg, chartPng, titlePng, type IconName } from './icons.ts'
 import { coin } from '../../server/src/format.ts'
 import { startPhonePage } from './phone/index.ts'
@@ -584,7 +585,10 @@ async function sendVoice() {
     try {
       r = await api.voice(pcm)
       if (attempt !== micAttempt) return
-      if (countdown) countdown.cancelChecked = true
+      if (countdown) {
+        if (!cancellationCleared(r)) return stopCountdown('Stopped · nothing sent')
+        countdown.cancelChecked = true
+      }
       note('', 0)
     } catch (e) {
       if (attempt !== micAttempt) return
@@ -675,9 +679,9 @@ function startCountdown(target: VoiceTarget) {
   clearInterval(countdownTimer)
   countdownTimer = setInterval(() => {
     if (!countdown) return
-    if (!sameVoiceTarget(target, voiceTarget())) return stopCountdown('Review ended · nothing sent')
-    if (Date.now() < countdown.ends || mic !== 'off') return void draw()
-    if (!countdown.cancelChecked) return stopCountdown('Voice check unavailable · nothing sent')
+    const decision = countdownDecision({ valid: sameVoiceTarget(target, voiceTarget()), now: Date.now(), ends: countdown.ends, microphoneIdle: mic === 'off', cancelChecked: countdown.cancelChecked })
+    if (decision === 'stop') return stopCountdown('Voice check unavailable · nothing sent')
+    if (decision === 'wait') return void draw()
     countdown = null
     clearInterval(countdownTimer)
     if (target.kind === 'engine') void confirmCard(target.card, micAttempt)
@@ -1148,7 +1152,7 @@ if (import.meta.env.MODE === 'personal-direct') {
   setInterval(() => void personal.pollAccount(), 2000)
   setInterval(() => void personal.serviceEngine(), 300)
   setInterval(() => {
-    if (personal.state.history.some(row => !row.terminal)) void personal.checkHistory()
+    if (personal.state.history.some(row => !row.terminal) || (personal.state.lastProposalId && !personal.state.history.some(row => row.proposalId === personal.state.lastProposalId))) void personal.checkHistory()
   }, 5000)
 } else {
   document.addEventListener('visibilitychange', () => { if (document.hidden) void interruptVoice() })

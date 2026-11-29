@@ -113,6 +113,10 @@ export function createPersonalClient(o: {
     return Object.freeze({ ...review, ...(rule && { rule: Object.freeze({ ...rule }) }), snapshot })
   }
 
+  function recordReceipt(c: Connection, receipt: PersonalReceipt) {
+    if (connection === c) update({ history: [receipt, ...state.history.filter(row => row.proposalId !== receipt.proposalId)] })
+  }
+
   async function refreshHistory(c: Connection) {
     const data = await call<{ history: PersonalReceipt[] }>('history', c.token)
     if (connection === c) update({ history: data.history })
@@ -429,11 +433,12 @@ export function createPersonalClient(o: {
           if (!foreground(mark) || displayed !== state.review) throw new Error()
           step = 'submitting'
           const { receipt } = await call<{ receipt: PersonalReceipt }>('demo-confirm', c.token, body)
+          recordReceipt(c, receipt)
           update({ message: receipt.status === 'ACKNOWLEDGED' ? 'Bybit acknowledged · waiting for fill' : 'See execution status in History' })
           return
         }
         const r = await challenge<Reservation>('reserve', c.token, body)
-        if (!r.ticket) { update({ message: 'See the existing execution in History' }); return }
+        if (!r.ticket) { recordReceipt(c, r.receipt); update({ message: 'See the existing execution in History' }); return }
         const authorized = () => foreground(mark) && displayed === state.review && displayed.expiresAt > serverNow()
         if (!authorized()) throw new Error()
         const slot = { ticket: r.ticket, issuedAt: r.issuedAt! }
@@ -444,6 +449,7 @@ export function createPersonalClient(o: {
         if (!authorized() || !fresh(evidence) || serverNow() - signed.timestamp >= PERSONAL_WINDOW_MS) throw new Error()
         step = 'submitting'
         const result = await call<{ receipt: PersonalReceipt }>('submit', c.token, { ...body, envelope: signed })
+        recordReceipt(c, result.receipt)
         update({ message: result.receipt.status === 'ACKNOWLEDGED' ? 'Bybit acknowledged · waiting for fill' : 'See execution status in History' })
       } catch {
         if (c.mode === 'personal' && choice === 'confirm' && step === 'before-submit') await call('abort', c.token, body).catch(() => {})

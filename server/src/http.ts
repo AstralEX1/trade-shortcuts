@@ -192,6 +192,7 @@ export function createApiHandler(d: ApiDependencies, scope?: { active(): boolean
         let heard: string
         try {
           heard = await d.transcribe(pcm)
+          if (scope && (typeof heard !== 'string' || !heard.trim())) throw new Error('No speech decoded from non-silent audio')
         } catch (e) {
           throw new HttpError(502, scope ? 'Transcription failed' : `Transcription failed: ${(e as Error).message}`)
         }
