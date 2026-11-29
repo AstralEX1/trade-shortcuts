@@ -41,10 +41,11 @@ export function createPersonalClient(o: {
   let connection: Connection | null = null
   let generation = 0
   let inFlight = false
+  let monitoring = false
   let offset = 0
   let lastSignedAt = 0
   const state = {
-    snapshot: null as PersonalSnapshot | null, review: null as PersonalReview | null,
+    monitoringPaused: false, snapshot: null as PersonalSnapshot | null, review: null as PersonalReview | null,
     history: [] as PersonalReceipt[], lastProposalId: '', message: '', busy: false, clockOffsetMs: null as number | null,
     mode: null as HybridMode | null, relayIp: '', replaceNeeded: false,
   }
@@ -92,6 +93,12 @@ export function createPersonalClient(o: {
   async function refreshHistory(c: Connection) {
     const data = await call<{ history: PersonalReceipt[] }>('history', c.token)
     if (connection === c) update({ history: data.history })
+  }
+
+  const pauseMonitoring = () => {
+    if (state.snapshot?.canMonitor && !state.monitoringPaused) {
+      update({ monitoringPaused: true, snapshot: { ...state.snapshot, position: null } })
+    }
   }
 
   function makeConnection(raw: LeaseReply, mode: HybridMode): Connection {
@@ -154,7 +161,7 @@ export function createPersonalClient(o: {
         const { connection: snapshot } = await read<{ connection: PersonalSnapshot }>(c, slot, [{ kind: 'keyInfo' }, ...positionOps])
         if (!foreground(mark) || !fresh(snapshot) || !validSnapshot(snapshot, 'personal')) throw new Error()
         connection = c
-        update({ mode: 'personal', relayIp: c.relayIp, replaceNeeded: false,
+        update({ mode: 'personal', relayIp: c.relayIp, replaceNeeded: false, monitoringPaused: false,
           snapshot, message: snapshot.position ? 'Testnet connected' : 'Testnet connected · no BTCUSDT position' })
         await refreshHistory(c).catch(() => {})
       } catch (error) {
@@ -222,6 +229,27 @@ export function createPersonalClient(o: {
         done()
       }
     },
+    async pollAccount() {
+      const c = connection
+      const before = state.snapshot
+      if (!c || !c.key || c.mode !== 'personal' || !before?.canMonitor) return
+      if (!o.foreground() || !fresh(before)) pauseMonitoring()
+      if (!o.foreground() || monitoring || inFlight) return
+      monitoring = true
+      const mark = generation
+      try {
+        const ticket = await challenge<PersonalTicket>('monitor-ticket', c.token, {})
+        if (!foreground(mark) || inFlight) return
+        const { monitor: snapshot } = await read<{ monitor: PersonalSnapshot }>(c, ticket, positionOps)
+        if (!foreground(mark) || inFlight || !validSnapshot(snapshot, 'personal') || snapshot.account !== before.account ||
+          !snapshot.canMonitor || !fresh(snapshot)) return
+        update({ snapshot, monitoringPaused: false })
+      } catch {
+        if (connection === c && state.snapshot && !fresh(state.snapshot)) pauseMonitoring()
+      } finally {
+        monitoring = false
+      }
+    },
     async requestReview() {
       const c = connection
       if (!c || !o.foreground()) return
@@ -246,7 +274,7 @@ export function createPersonalClient(o: {
           !Number.isSafeInteger(review.expiresAt) || review.expiresAt <= serverNow() ||
           review.expiresAt - serverNow() > PERSONAL_REVIEW_MS + 500) throw new Error()
         const snapshot = Object.freeze({ ...review.snapshot, position: Object.freeze({ ...review.snapshot.position }) })
-        update({ snapshot, review: Object.freeze({ ...review, snapshot }), message: 'Review on glasses' })
+        update({ snapshot, monitoringPaused: false, review: Object.freeze({ ...review, snapshot }), message: 'Review on glasses' })
       } catch {
         update({ message: 'Review unavailable. Check the position and any unresolved order in History.' })
       } finally {
@@ -256,6 +284,7 @@ export function createPersonalClient(o: {
     invalidate() {
       generation++
       if (state.review) update({ review: null, message: 'Review ended. Open a new review.' })
+      pauseMonitoring()
     },
     async choose(displayed: PersonalReview, choice: 'dismiss' | 'confirm') {
       const c = connection
@@ -342,7 +371,7 @@ export function createPersonalClient(o: {
       connection = null
       offset = 0
       lastSignedAt = 0
-      update({ mode: null, relayIp: '', replaceNeeded: false, review: null, snapshot: null, history: [], lastProposalId: '', message: 'Disconnected', clockOffsetMs: null })
+      update({ mode: null, relayIp: '', replaceNeeded: false, review: null, snapshot: null, history: [], lastProposalId: '', message: 'Disconnected', clockOffsetMs: null, monitoringPaused: false })
       if (c) await call('disconnect', c.token, {}).catch(() => {})
     },
   }

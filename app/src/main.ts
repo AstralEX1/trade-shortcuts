@@ -237,10 +237,10 @@ const personal = personalMode ? createPersonalClient({
 }) : null
 const current = () => {
   if (personal) {
-    const { review, snapshot, history, busy, message, lastProposalId } = personal.state
+    const { review, snapshot, history, busy, message, lastProposalId, monitoringPaused } = personal.state
     const receipt = history.find(row => row.proposalId === lastProposalId)
     return personalScreen({ review, cursor, mode: personal.state.mode, account: snapshot?.account, demoWritable: snapshot?.canTrade,
-      status: busy ? 'Checking Testnet…' : receipt ? personalStatus(receipt) : message })
+      status: busy ? 'Checking Testnet…' : receipt ? personalStatus(receipt) : monitoringPaused ? 'Private monitoring paused' : message })
   }
   return screen(state, {
     offline, voice: voiceText(), pausedMin: pausedMin(), focus: focusIndex(), detail: detailOpen, needToken, hints: api.hintsOn(), now: Date.now(),
@@ -1009,6 +1009,7 @@ if (import.meta.env.MODE === 'personal-direct') {
     if (personal.state.review && personal.state.review.expiresAt <= personal.serverNow()) personal.invalidate()
     if (personalHostVisible && !document.hidden && !quit) void draw()
   }, POLL_MS)
+  setInterval(() => void personal.pollAccount(), 2000)
   setInterval(() => {
     if (personal.state.history.some(row => !row.terminal)) void personal.checkHistory()
   }, 5000)

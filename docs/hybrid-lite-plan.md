@@ -50,7 +50,7 @@ On cold launch, check both choices and the History disclosure. Join Try Demo wit
 
 The Hybrid build offers a full reduce-only BTCUSDT close for an operator-owned read/write Testnet account, within the existing 0.01 BTC cap. A flat or read-only account has no executable Demo action. The lens defaults to Dismiss. Confirm rechecks the exact position and account, journals the attempt, and applies a 60-second cooldown by exchange UID. History retains separate acknowledgement, verification and unknown states. The existing public paper path has no Demo signer.
 
-Demo owner routes use shared public market reads and account-scoped private snapshots with independent per-owner Notify evaluation. An incomplete position or order cycle pauses private state. An unavailable balance has no numeric value. Record attribution limits shared fill events to the owner who placed the order. The editor and runtime still need the Personal signed monitoring cycle and the connection from rule proposals to typed confirmed writes.
+Demo owner routes use shared public market reads and account-scoped private snapshots with independent per-owner Notify evaluation. An incomplete position or order cycle pauses private state. An unavailable balance has no numeric value. Record attribution limits shared fill events to the owner who placed the order. The Personal phone renews its signed position snapshot every two seconds in the foreground and clears the private position when it becomes stale. Personal rule evaluation and the connection from rule proposals to typed confirmed writes remain separate from this position refresh.
 
 ## 4. Security, physical devices and judge rehearsal
 

@@ -71,7 +71,9 @@ test('Personal HTTP relay isolates owners and journals a single uncertain write,
     }
   }
 
-  let server = createPersonalServer({ store, uid, transmit, clock: () => now })
+  const { FakeExchange } = await import('../src/fake-exchange.ts')
+  const market = new FakeExchange()
+  let server = createPersonalServer({ store, uid, transmit, market, clock: () => now, ownerStore: () => createStore(':memory:') })
   const listen = async () => {
     await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
     const address = server.address()
@@ -111,6 +113,15 @@ test('Personal HTTP relay isolates owners and journals a single uncertain write,
   mode = 'normal'
   const connection = await connect()
   assert.equal(connection.connection.position.qty, '0.004')
+  assert.equal(connection.connection.canMonitor, true)
+  const { ticket: monitorTicket } = await call('monitor-ticket', {}, token)
+  await call('monitor-ticket', {}, token, 429)
+  await call('read', { ticket: monitorTicket, envelopes: [] }, stranger, 404)
+  const monitored = await call('read', { ticket: monitorTicket, envelopes: [signedAccount(), signedPosition()] }, token)
+  assert.equal(monitored.monitor.position.qty, '0.004')
+  assert.equal(monitored.monitor.canMonitor, true)
+  assert.equal(writes, 0)
+  assert.deepEqual((await call('history', undefined, token)).history, [])
   assert.ok(!JSON.stringify(connection).includes(apiKey))
 
   const startReview = async (expected = 200) => {

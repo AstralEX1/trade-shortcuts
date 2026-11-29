@@ -18,7 +18,7 @@ import { createHybridReads, type HybridMarket, type HybridPrivateReads } from '.
 type Body = Record<string, unknown>
 type Ticket = {
   id: string; owner: string; keyDigest: string; at: number; operations: PersonalOperation[]
-  purpose: 'connect' | 'review' | 'validate' | 'reconcile' | 'recover'; proposalId?: string; used?: boolean; replace?: boolean
+  purpose: 'connect' | 'monitor' | 'review' | 'validate' | 'reconcile' | 'recover'; proposalId?: string; used?: boolean; replace?: boolean
 }
 const sha = (s: string) => createHash('sha256').update(s).digest('hex')
 const isToken = /^[A-Za-z0-9_-]{43}$/
@@ -61,6 +61,9 @@ export function createPersonalServer(o: {
   const owners = new Map<string, ReturnType<typeof ownerApi>>()
   const ipAdmissions = new Map<string, number>()
   const tickets = new Map<string, Ticket>()
+  const nextMonitorAt = new Map<string, number>()
+  const monitorInFlight = new Set<string>()
+  const personalMonitoring = !!o.market && !!o.ownerStore
   const reviews = new Map<string, PersonalReview>()
   const fresh = new Map<string, { at: number; keyDigest: string }>()
   let budgetSince = clock()
@@ -181,8 +184,10 @@ export function createPersonalServer(o: {
     if (t.used || t.at + ticketMs <= clock()) throw changed()
     if (!Array.isArray(body) || body.length !== t.operations.length) throw bad()
     const envs = t.operations.map((op, i) => authorizeEnvelope(body[i], op, t.keyDigest, t.at))
+    if (t.purpose === 'monitor' && monitorInFlight.has(t.owner)) throw new HttpError(429, 'Private read cycle is already running')
     if (!consume(envs)) throw changed()
     t.used = true
+    if (t.purpose === 'monitor') monitorInFlight.add(t.owner)
     const at = clock()
     try {
       if (t.purpose === 'reconcile' || t.purpose === 'recover') {
@@ -220,7 +225,8 @@ export function createPersonalServer(o: {
       if (clock() - at >= PERSONAL_FRESH_MS || tickets.get(t.id) !== t) throw changed()
       const accountId = verifiedUid ? 'testnet:' + verifiedUid : session.accountId
       if (!accountId) throw missing()
-      const snapshot: PersonalSnapshot = { account: '…' + accountId.slice(-4), observedAt: at, position: personalPosition(out[0], out[1], out[2]) }
+      const snapshot: PersonalSnapshot = { account: '…' + accountId.slice(-4), observedAt: at,
+        position: personalPosition(out[0], out[1], out[2]), ...(personalMonitoring && { canMonitor: true }) }
       if (t.purpose === 'connect') {
         store.transaction(() => {
           const previous = journal.personalSigner(accountId)
@@ -234,6 +240,7 @@ export function createPersonalServer(o: {
         })
         return { connection: snapshot }
       }
+      if (t.purpose === 'monitor') return { monitor: snapshot }
       if (t.purpose === 'review') return { review: makeReview(t.owner, accountId, snapshot) }
       const p = requireProposal(t.owner, t.proposalId)
       const card = reviews.get(p.id)
@@ -254,6 +261,7 @@ export function createPersonalServer(o: {
       throw new HttpError(422, error instanceof PersonalBybitError ? error.message : 'Bybit Testnet read could not be verified')
     } finally {
       if (t.purpose === 'connect') tickets.delete(t.id)
+      if (t.purpose === 'monitor') monitorInFlight.delete(t.owner)
     }
   }
 
@@ -336,6 +344,7 @@ export function createPersonalServer(o: {
   }
 
   function disarm(owner: string) {
+    nextMonitorAt.delete(owner)
     for (const [id, t] of tickets) if (t.owner === owner) tickets.delete(id)
     for (const [id] of reviews) {
       const p = store.proposal(id)
@@ -465,6 +474,15 @@ export function createPersonalServer(o: {
     }
     if (!keyDigest) throw missing()
     switch (route) {
+      case 'POST monitor-ticket': {
+        fields(body)
+        if (!personalMonitoring) throw missing()
+        const now = clock()
+        if (monitorInFlight.has(owner) || now < (nextMonitorAt.get(owner) ?? -Infinity)) throw new HttpError(429, 'Private read cycle is already scheduled')
+        for (const [id, at] of nextMonitorAt) if (at <= now) nextMonitorAt.delete(id)
+        nextMonitorAt.set(owner, now + 1800)
+        return issue({ owner, keyDigest, operations: [...positionOps], purpose: 'monitor' })
+      }
       case 'POST review-ticket':
         fields(body)
         return issue({ owner, keyDigest, operations: [...positionOps], purpose: 'review' })

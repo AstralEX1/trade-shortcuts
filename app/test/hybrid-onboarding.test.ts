@@ -107,3 +107,56 @@ test('a writable Demo review needs a lens choice and never uses the phone HMAC s
   await Promise.all([client.choose(displayed, 'confirm'), client.choose(displayed, 'confirm')])
   assert.equal(writes, 1)
 })
+
+test('Personal monitoring refreshes only in foreground and hides an expired snapshot after read failure', async () => {
+  let now = 1000
+  let visible = true
+  let offline = false
+  let monitoring = false
+  const requests: string[] = []
+  const account = '…1234'
+  const position = { symbol: 'BTCUSDT', side: 'Buy', positionIdx: 0, epoch: '17', qty: '0.004', markPrice: '50000',
+    qtyStep: '0.001', minQty: '0.001', maxQty: '1', minNotional: '5' }
+  const client = createPersonalClient({
+    now: () => now, foreground: () => visible, changed: () => {},
+    async request(route) {
+      requests.push(route)
+      if (route === 'session') return { token: 'fixture', mode: 'personal' }
+      if (route === 'connect-ticket' || route === 'monitor-ticket') {
+        monitoring = route === 'monitor-ticket'
+        return { ticket: 'fixture', issuedAt: now }
+      }
+      if (route === 'history') return { history: [] }
+      if (route === 'read') {
+        if (offline) throw new Error('fixture connection lost')
+        const snapshot = { account, position, observedAt: now, canMonitor: true }
+        return monitoring ? { monitor: snapshot } : { connection: snapshot }
+      }
+      assert.fail('Monitoring invoked an unexpected route ' + route)
+    },
+  })
+  const quantity = () => client.state.snapshot?.position?.qty
+  await client.connect('fixture-api-key', 'fixture-api-secret')
+  now += 2000
+  await client.pollAccount()
+  assert.equal(client.state.snapshot?.observedAt, now)
+  assert.equal(client.state.monitoringPaused, false)
+  assert.equal(requests.filter(route => route === 'monitor-ticket').length, 1)
+  visible = false
+  client.invalidate()
+  await client.pollAccount()
+  assert.equal(requests.filter(route => route === 'monitor-ticket').length, 1)
+  assert.equal(client.state.monitoringPaused, true)
+  assert.equal(client.state.snapshot?.position, null)
+  visible = true
+  now += 5000
+  offline = true
+  await client.pollAccount()
+  assert.equal(client.state.snapshot?.position, null)
+  assert.equal(client.state.monitoringPaused, true)
+  now += 2000
+  offline = false
+  await client.pollAccount()
+  assert.equal(quantity(), '0.004')
+  assert.equal(client.state.monitoringPaused, false)
+})
