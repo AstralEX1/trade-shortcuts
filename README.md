@@ -6,13 +6,16 @@ Trading alerts and order confirmations for [Even Realities G2](https://www.evenr
 
 ## Try it
 
-1. Open the [browser demo](https://tradeshortcuts.xyz/sandbox/#liquidation) and select **Liquidation alert → Play**.
-2. On the simulated lens, press **Down → Click** to confirm **Close 50%**.
-3. The lens shows **Closed 0.025 BTC**. Check History or select **Start over**.
+| Testing option | What you can test | Get started |
+| --- | --- | --- |
+| **Even Realities G2** | Trading alerts and order confirmations on physical glasses via Bybit Testnet. | [G2 walkthrough](docs/judge-testing.md#try-on-your-g2) |
+| **Even Hub Simulator** | The glasses and phone experience on your computer, with a personal or shared Bybit Testnet account. | [Simulator setup](docs/judge-testing.md#try-in-even-hub-simulator) |
+| **Browser demo** | An interactive liquidation alert and trade confirmation on a simulated lens. | [Open demo](https://tradeshortcuts.xyz/sandbox/#liquidation) |
+| **Phone app** | Shortcut creation, rule editing and execution history in paper mode. | [Open phone app](https://tradeshortcuts.xyz/phone/) |
 
-No account, credentials, installation or funds are needed. The [hosted phone app](https://tradeshortcuts.xyz/phone/) also uses a fake-only paper backend.
+For the browser demo, select **Liquidation alert → Play**, then **Down → Click** to confirm **Close 50%**.
 
-**On G2:** use the hosted Bybit Testnet shared-account demo through the current Hybrid Beta invitation. [Judge walkthrough](docs/judge-testing.md#try-on-your-g2). **Without glasses:** [Even Hub Simulator](docs/judge-testing.md#try-in-even-hub-simulator) opens Hybrid Testnet onboarding (own Testnet API key or Try Demo). Use `npm run demo -- --hybrid https://your-approved-relay.example` for the maintainer's relay, or `npm run demo -- --paper` for the seeded offline walkthrough. [Local QR](docs/judge-testing.md#local-qr-on-your-own-g2) remains an optional developer fallback.
+For G2 testing, use the current Hybrid Beta invitation and hosted server. Offline simulator and local QR options are covered in the [testing guide](docs/judge-testing.md).
 
 ## Product
 
