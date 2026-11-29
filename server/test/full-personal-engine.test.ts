@@ -108,7 +108,7 @@ test('full Personal HTTP engine executes the original action catalog through loc
   assert.equal(catalog.actions.length,ACTION_TYPES.length)
   for(const rule of await owner<{id:string;version:number;enabled:boolean}[]>('/shortcuts')) if(rule.enabled) await owner('/shortcuts/'+rule.id+'/pause',{version:rule.version})
   await owner('/shortcuts',{name:'Fixture '+scenario.action.type,scope:scenario.scope,conditions:{logic:'ALL',items:[scenario.condition]},
-    action:scenario.action,trigger:{mode:'ON_ENTRY'},delivery:{glasses:true,phone:true},enabled:true})
+    action:scenario.action,trigger:{mode:scenario.flat || scenario.action.type==='INCREASE_POSITION' ? 'ONCE' : 'ON_ENTRY'},delivery:{glasses:true,phone:true},enabled:true})
   const next=await owner<ServerState>('/state?client=lens')
   assert.ok(next.card,JSON.stringify({error:next.error,history:await owner('/history')}))
   const card=next.card as Proposal

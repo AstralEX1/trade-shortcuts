@@ -238,7 +238,7 @@ export function createPersonalServer(o: {
           }
         } })
         const adapter = createBybit({ base: 'https://api-testnet.bybit.com', key: '', secret: '', completePrivateReads: true,
-          privateCall: (method, path, params) => broker.request({ method, path, params }), now: clock })
+          privateCall: (method, path, params) => broker.request({ method, path, params }), publicInstrument: market?.instrument, now: clock })
         return { broker, exchange: { ...adapter, ...market } }
       })() : undefined
       api = ownerApi(o.ownerStore(full ? 'account-' + sha(session.accountId) : session.owner), clock, active, market, reader, session.mode === 'personal', full)

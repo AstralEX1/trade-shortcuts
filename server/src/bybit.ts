@@ -67,6 +67,7 @@ export function createBybit(o: {
   fetch?: typeof fetch; now?: () => number; sleep?: (ms: number) => Promise<void>
   completePrivateReads?: boolean; readOnly?: boolean
   privateCall?: (method: 'GET' | 'POST', path: string, params: Params) => Promise<unknown>
+  publicInstrument?: (symbol: string) => Promise<Instrument>
 }): Exchange {
   assertTestnet(o.base)
   const doFetch = o.fetch ?? fetch
@@ -145,6 +146,7 @@ export function createBybit(o: {
   }
 
   async function instrument(symbol: string): Promise<Instrument> {
+    if (o.publicInstrument) return o.publicInstrument(symbol)
     const cached = instruments.get(symbol)
     if (cached) return cached
     const [row] = (await list('/v5/market/instruments-info', { symbol })) as unknown as {
