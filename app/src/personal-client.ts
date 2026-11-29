@@ -15,6 +15,7 @@ type Connection = {
   mode: HybridMode; relayIp: string; fullEngine: boolean; voice: boolean
 }
 type Reservation = Partial<PersonalTicket> & { receipt: PersonalReceipt }
+class DemoConnectionError extends Error {}
 class RelayError extends Error {
   readonly status: number
   constructor(message: string, status: number) { super(message); this.status = status }
@@ -163,9 +164,15 @@ export function createPersonalClient(o: {
 
   function demoMessage(error: unknown) {
     const message = error instanceof Error ? error.message : ''
-    return /shared testnet account is unavailable|demo.*(?:not configured|unavailable)/i.test(message)
-      ? 'Try Demo is not configured. Ask the operator to configure the shared Testnet account.'
-      : 'Try Demo is unavailable. Check the Testnet relay.'
+    if (error instanceof DemoConnectionError) return message
+    if (/shared testnet account is unavailable|demo.*(?:not configured|unavailable)/i.test(message)) return 'Try Demo is not configured. Ask the operator to configure the shared Testnet account.'
+    if (error instanceof RelayError) {
+      if (error.status === 503) return 'The relay is online, but Bybit Testnet could not be verified. Try again.'
+      if (error.status === 429) return 'Too many Testnet requests. Try again later.'
+      return 'Try Demo rejected by relay (HTTP ' + error.status + '). Reconnect.'
+    }
+    if (error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError')) return 'Testnet relay request timed out. Try again.'
+    return 'Could not connect to the Testnet relay. Check network and restart the simulator.'
   }
 
   async function reconcile(c: Connection, row: PersonalReceipt, mark: number) {
@@ -271,8 +278,19 @@ export function createPersonalClient(o: {
       try {
         c = makeConnection(await call<LeaseReply>('session', '', { mode: 'demo' }), 'demo')
         connection = c
-        const { connection: snapshot } = await call<{ connection: PersonalSnapshot }>('demo', c.token, {})
-        if (!foreground(mark) || !fresh(snapshot) || !validSnapshot(snapshot, 'demo')) throw new Error()
+        const readDemo = () => call<{ connection: PersonalSnapshot }>('demo', c!.token, {})
+        let response
+        try { response = await readDemo() }
+        catch (error) {
+          if (!(error instanceof RelayError) || error.status !== 503 || !foreground(mark)) throw error
+          await new Promise(resolve => setTimeout(resolve, 2100))
+          if (!foreground(mark)) throw new DemoConnectionError('Keep the simulator Browser window active and try again.')
+          response = await readDemo()
+        }
+        const snapshot = response?.connection
+        if (!foreground(mark)) throw new DemoConnectionError('Keep the simulator Browser window active and try again.')
+        if (!validSnapshot(snapshot, 'demo')) throw new DemoConnectionError('The relay returned invalid Testnet account data. Update the app and retry.')
+        if (!fresh(snapshot)) throw new DemoConnectionError('Testnet account data is stale. Check automatic date and time on your device and retry.')
         publishSession(c)
         update({ mode: 'demo', relayIp: c.relayIp, replaceNeeded: false, snapshot, message: snapshot.canTrade ? 'Shared Testnet account connected' : 'Shared Testnet account connected · read-only' })
         await refreshHistory(c).catch(() => {})

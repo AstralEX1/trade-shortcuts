@@ -122,7 +122,7 @@ try {
   } else {
     start('npm', ['run', 'dev', '--', '--mode', paper ? 'paper' : 'personal', '--strictPort'], paper
       ? { APP_TOKEN: token, PORT: String(port) }
-      : { PERSONAL_PORT: String(port), VITE_TRADE_SHORTCUTS_BACKEND_ORIGIN: relayOrigin })
+      : { PERSONAL_PORT: String(port), HYBRID_DEV_RELAY_ORIGIN: relayOrigin, VITE_TRADE_SHORTCUTS_BACKEND_ORIGIN: '' })
     await waitFor(appPort, appHost, 'app')
     start('npm', ['run', 'sim', '--', '--automation-port', '9898'])
     await waitFor(9898, '127.0.0.1', 'simulator')
