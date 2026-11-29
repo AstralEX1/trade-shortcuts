@@ -171,7 +171,12 @@ setInterval(() => {
   }
   if (step === 9 && read('personal-history').includes('Filled 0.004 BTC') && read('personal-history').includes('simulated-bybit-order')) {
     step = 10
+    location.hash = '#/history'
     signal('filled')
+  }
+  if (step === 10 && button('personal-history')?.getClientRects().length) {
+    step = 11
+    signal('history-visible')
   }
 }, 100)
 `
@@ -303,6 +308,7 @@ try {
     assert.equal(execution?.status, 'FILLED')
     assert.equal(execution.filledQty, 0.004)
     await saveScreenshot('filled-receipt')
+    await until('History visible in the phone UI', () => phases.has('history-visible'))
     await saveScreenshot('history', 'webview')
     outcome = 'passed'
     if (demoScenario) {
