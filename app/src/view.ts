@@ -357,7 +357,7 @@ function detail(p: Position, at: number, total: number, v: View): Screen {
 const TAP: Record<Choice, string> = { dismiss: 'tap: dismiss', confirm: 'tap: confirm', ok: 'tap: OK', review: 'tap: review', close: 'tap: close', pick: 'tap: pick', 'ack-glasses-test': 'tap: OK' }
 
 export function personalScreen(o: {
-  review: PersonalReview | null; cursor: View['cursor']; status: string; mode?: 'personal' | 'demo' | null; demoWritable?: boolean; voice?: string
+  review: PersonalReview | null; cursor: View['cursor']; status: string; mode?: 'personal' | 'demo' | null; voice?: string
   result?: { review: PersonalReview; receipt?: PersonalReceipt; busy: boolean; status: string }
   demoState?: ServerState | null; focus?: number; detail?: boolean; now?: number
 }): Screen {

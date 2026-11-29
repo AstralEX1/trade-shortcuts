@@ -5,11 +5,11 @@
 **Bybit Testnet via the Trade Shortcuts hosted server.** No local server, QR, API credentials or real funds are required for the shared-account demo.
 
 1. Accept the maintainer's Even Hub Beta invitation using the account signed in on your phone. Install **Trade Shortcuts** from **Me → Beta tester** and open it from the G2 menu.
-2. Select **Try Demo**. Check the displayed BTCUSDT Testnet position, then tap **Review close on G2**.
+2. Select **Try Demo**. The lens lists the shared account's open positions; swipe to select, tap for details, and double tap to return to the list. On the phone, tap **Review close on G2** when the prepared BTCUSDT position is available.
 3. Check the exact action and quantity on the glasses. Swipe down from **Dismiss** and tap once, or say **yes** if voice is available. A spoken yes has a cancellable five-second countdown; say no or use a gesture to cancel.
 4. The same card shows the execution status and returns automatically without another OK. Open **History → Order details** to see the order reference and compare it with Bybit Testnet.
 
-Acknowledged is not filled. If the outcome is unknown, do not retry; ask the maintainer to reconcile. If the account is flat or the demo unavailable, ask the maintainer to prepare it. The shared account is operated one guest at a time. Personal Testnet users may instead connect their own disposable Testnet API key; Mainnet is disabled.
+Acknowledged is not filled. If the outcome is unknown, do not retry; ask the maintainer to reconcile. If no BTCUSDT position is open, other positions can still be viewed, but the shared close action is unavailable. Ask the maintainer to prepare BTCUSDT for the close trial. The shared account is operated one guest at a time. Personal Testnet users may instead connect their own disposable Testnet API key; Mainnet is disabled.
 
 **Availability:** the hosted HTTPS relay is `https://hybrid.31-77-204-20.sslip.io`. The maintainer must provide the current Hybrid Beta invitation and qualify the shared Testnet account before this path can be used. Physical G2/R1, installed mobile and authenticated Testnet execution are not independently qualified by automated tests. [Even Hub Beta testing](https://hub.evenrealities.com/docs/test/beta-testing).
 
@@ -26,7 +26,7 @@ git clone --depth 1 https://github.com/AstralEX1/trade-shortcuts.git && cd trade
 npm run demo
 ```
 
-The simulator connects to the hosted relay at `https://hybrid.31-77-204-20.sslip.io` by default. For a local relay use `npm run demo -- --local` (Try Demo requires protected operator Testnet credentials in the local server environment). In the simulator **Browser** window choose **Connect Bybit Testnet** with a disposable Testnet API key and secret, or **Try Demo** for the shared server account. No Paper mode is selected automatically. The **Glasses Display** first shows connection guidance, then the positions list. Shared Demo positions are read-only except for the existing bounded BTC close review; prepare positions in Bybit Testnet before the trial. No positions are opened automatically.
+The command installs dependencies if needed and starts the simulator with a local development proxy to the hosted HTTPS relay (`https://hybrid.31-77-204-20.sslip.io`). For a local relay use `npm run demo -- --local` (Try Demo requires protected operator Testnet credentials in the local server environment). In the simulator **Browser** window choose **Connect Bybit Testnet** with a disposable Testnet API key and secret, or **Try Demo** for the shared server account. No Paper mode is selected automatically. The **Glasses Display** first shows connection guidance, then the positions list. Shared Demo positions are read-only except for the existing bounded BTC close review; prepare positions in Bybit Testnet before the trial. No positions are opened automatically. Keep the simulator **Browser** window active during connection and review. If Try Demo reports a network or stale-data error, check the connection and automatic device time, then retry. Stop the demo with Ctrl+C before restarting.
 
 If the approved relay or Testnet account is unavailable, use the isolated paper walkthrough rather than the live judge path. For the offline exchange walkthrough, explicitly run `npm run demo -- --paper`. It starts with three simulated positions (BTC, ETH, SOL). Use **Down → Click** on the BTC liquidation alert, and check the result in Glasses Display and phone History. [Even Hub Simulator](https://hub.evenrealities.com/docs/test/simulator)
 
