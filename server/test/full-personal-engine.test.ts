@@ -55,7 +55,7 @@ const conditionScenarios:Scenario[]=[
 test('full Personal HTTP engine executes the original action catalog through locally signed requests',async t=>{
  assert.deepEqual(scenarios.map(s=>s.action.type),[...ACTION_TYPES])
  assert.deepEqual(conditionScenarios.map(s=>s.condition.type),[...CONDITION_TYPES])
- for(const scenario of [...scenarios,...conditionScenarios.map(s=>({...s,label:'IF '+s.condition.type})),{...scenarios[0],label:'manual close without local grant'}]) await t.test(scenario.label??scenario.action.type,async t=>{
+ for(const scenario of [...scenarios,...conditionScenarios.map(s=>({...s,label:'IF '+s.condition.type})),{...scenarios[0],label:'manual close without local grant'},{...scenarios[0],label:'Personal emergency pause after review'}]) await t.test(scenario.label??scenario.action.type,async t=>{
   let now=1_800_000_000_000
   const clock=()=>now
   const exchange=new FakeExchange()
@@ -66,9 +66,10 @@ test('full Personal HTTP engine executes the original action catalog through loc
   scenario.prepare?.(exchange,now)
   const journal=createStore(':memory:',clock)
   let writes:string[]=[]
+  let personalTrading = true
   const ret=(result:unknown)=>Response.json({retCode:0,result})
   const page=(list:unknown[])=>ret({category:'linear',list,nextPageCursor:''})
-  const relay=createPersonalServer({store:journal,clock,fullEngine:true,market:exchange,ownerStore:()=>createStore(':memory:',clock),
+  const relay=createPersonalServer({store:journal,clock,fullEngine:true,personalWritesEnabled:()=>personalTrading,market:exchange,ownerStore:()=>createStore(':memory:',clock),
    async transmit(req){
     assert.equal(req.url.origin,'https://api-testnet.bybit.com')
     const headers=req.headers, payload=req.body??req.url.search.slice(1)
@@ -160,7 +161,14 @@ test('full Personal HTTP engine executes the original action catalog through loc
    await owner('/proposals/'+card.id+'/dismiss',{by:'glasses'})
   }else{
    const confirm=()=>owner<{ok:boolean;executionId?:string;message:string}>('/proposals/'+card.id+'/confirm',{idempotencyKey:'lens:'+card.id})
+   if(scenario.label==='Personal emergency pause after review') personalTrading=false
    const done=await client.confirmEngine(card,confirm)
+   if(scenario.label==='Personal emergency pause after review'){
+    assert.equal(done.ok,false,done.message)
+    assert.equal(writes.length,0)
+    await client.disconnect()
+    return
+   }
    assert.equal(done.ok,true,done.message)
    assert.ok(done.executionId)
    const again=await confirm()
