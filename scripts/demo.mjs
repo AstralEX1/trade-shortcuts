@@ -6,19 +6,20 @@ import { connect } from 'node:net'
 import { networkInterfaces, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { HOSTED_HYBRID_RELAY } from '../shared/hosted-relay.mjs'
 
 const [major, minor] = process.versions.node.split('.').map(Number)
 if (major < 22 || (major === 22 && minor < 18)) fail(`Node.js 22.18 or later is needed (you have ${process.versions.node}): https://nodejs.org`)
 process.chdir(fileURLToPath(new URL('..', import.meta.url)))
 const win = process.platform === 'win32'
 const [flag, address, ...extra] = process.argv.slice(2)
-if (![undefined, '--qr', '--paper', '--hybrid'].includes(flag) || extra.length || (flag === '--paper' && address)) fail('Usage: npm run demo -- [--hybrid [HTTPS-RELAY] | --paper | --qr [LAN-IP]]')
+if (![undefined, '--qr', '--paper', '--hybrid', '--local'].includes(flag) || extra.length || ((flag === '--paper' || flag === '--local') && address)) fail('Usage: npm run demo -- [--hybrid [HTTPS-RELAY] | --local | --paper | --qr [LAN-IP]]')
 const qr = flag === '--qr'
 const paper = qr || flag === '--paper'
 const hybrid = !paper
 let relayOrigin = ''
-if (hybrid) {
-  const configured = address || process.env.VITE_TRADE_SHORTCUTS_BACKEND_ORIGIN
+if (hybrid && flag !== '--local') {
+  const configured = address || process.env.VITE_TRADE_SHORTCUTS_BACKEND_ORIGIN || HOSTED_HYBRID_RELAY
   if (configured) {
     try {
       const relay = new URL(configured)
