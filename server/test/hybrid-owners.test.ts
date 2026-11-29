@@ -202,3 +202,21 @@ test('two bound Demo guests share one short-lived snapshot read', async t => {
   assert.equal((await read(guests[0])).status, 200)
   assert.equal(demoReads(), 2)
 })
+
+test('aggregate monitoring bursts leave the reconciliation lane available', async t => {
+  const { call, setNow } = await start(t)
+  const join = async () => {
+    const lease = await call('POST', '/api/v1/personal/session', { mode: 'demo' })
+    return (lease.body as { token: string }).token
+  }
+  const [a, b] = await Promise.all([join(), join()])
+  const monitor = (token: string) => call('POST', '/api/v1/personal/demo', {}, token)
+  for (let i = 0; i < 40; i++) {
+    assert.equal((await monitor(a)).status, 200)
+    assert.equal((await monitor(b)).status, 200)
+  }
+  assert.equal((await monitor(b)).status, 429)
+  assert.equal((await call('GET', '/api/v1/personal/history', undefined, b)).status, 200)
+  setNow(demoSnapshot.observedAt + 5000)
+  assert.equal((await monitor(b)).status, 200)
+})

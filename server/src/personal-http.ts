@@ -10,7 +10,7 @@ import { HttpError, readBody, send } from './http.ts'
 import { createPersonalBybit, PersonalBybitError, PersonalRequestNotSent, type PersonalRequest } from './personal-bybit.ts'
 import { bestPersonalOrderEvidence, personalBalance, personalPosition, validOrderId, verifyPersonalKey } from './personal-state.ts'
 import { ownerApi } from './owner-api.ts'
-import { evaluatePersonalRules, personalRuleMatches, personalRuleSupported } from './personal-rules.ts'
+import { evaluatePersonalRules, personalRuleMatches, personalRuleSupported, personalRuleTarget } from './personal-rules.ts'
 import type { createStore } from './store.ts'
 import type { Execution, Proposal } from './types.ts'
 import type { DemoSigner } from './demo-snapshot.ts'
@@ -74,7 +74,11 @@ export function createPersonalServer(o: {
   const fresh = new Map<string, { at: number; keyDigest: string }>()
   let budgetSince = clock()
   let admissions = 0
-  const budgets = new Map<string, { browse: number; monitor: number; review: number; reconcile: number }>()
+  const budgets = new Map<string, typeof perOwner>()
+  const perOwner = { browse: 120, monitor: 80, review: 60, reconcile: 90 }
+  const perRelay = { browse: 100, monitor: 80, review: 48, reconcile: 48 }
+  let burstSince = clock()
+  let burst = { browse: 0, monitor: 0, review: 0, reconcile: 0 }
   let demoRead: ReturnType<DemoSigner['read']> | undefined
   let nextDemoRead = 0
   let demoRecovery: { id: string; nextAt: number } | undefined
@@ -89,11 +93,19 @@ export function createPersonalServer(o: {
     if (e.status === 'AUTHORIZED' || e.status === 'VALIDATING') save(e, { status: 'REJECTED', message: 'Review expired on restart' })
   }
 
-  function charge(owner: string, lane: 'browse' | 'monitor' | 'review' | 'reconcile') {
+  function charge(owner: string, lane: keyof typeof perOwner) {
+    const now = clock()
+    if (now - burstSince >= 5000) {
+      burstSince = now
+      burst = { browse: 0, monitor: 0, review: 0, reconcile: 0 }
+    }
     const budget = budgets.get(owner) ?? { browse: 0, monitor: 0, review: 0, reconcile: 0 }
     budgets.set(owner, budget)
-    const limits = { browse: 120, monitor: 80, review: 60, reconcile: 90 }
-    if (++budget[lane] > limits[lane]) throw new HttpError(429, 'Session request budget exhausted')
+    if (budget[lane] >= perOwner[lane] || burst[lane] >= perRelay[lane]) {
+      throw new HttpError(429, 'Session request budget exhausted')
+    }
+    ++budget[lane]
+    ++burst[lane]
   }
 
   function issue(spec: Omit<Ticket, 'id' | 'at'>) {
@@ -218,6 +230,8 @@ export function createPersonalServer(o: {
   }
 
   function automaticReview(owner: string, accountId: string, digest: string, snapshot: PersonalSnapshot, liqPrice: number | null) {
+    const rules = ownerRuntime(digest).store
+    const target = personalRuleTarget(rules, snapshot)
     for (const card of reviews.values()) {
       const pending = store.proposal(card.id)
       if (pending?.shortcutId !== owner || pending.status !== 'PENDING') continue
@@ -227,9 +241,9 @@ export function createPersonalServer(o: {
       closeProposal(store, pending, 'SUPERSEDED', 'Rule terms changed')
       reviews.delete(card.id)
     }
-    if (store.openExecutions().some(e => e.exchangeAccountId === accountId && !terminal(e))) return null
+    if (!target || store.openExecutions().some(e => e.exchangeAccountId === accountId && !terminal(e))) return null
     let created: PersonalReview | null = null
-    evaluatePersonalRules(ownerRuntime(digest).store, snapshot, liqPrice, clock(), (rule, reason) => {
+    evaluatePersonalRules(rules, snapshot, target, liqPrice, clock(), (rule, reason) => {
       created = makeReview(owner, accountId, snapshot, {
         id: rule.id, version: rule.version, title: rule.name ?? 'Close position', reason,
       })

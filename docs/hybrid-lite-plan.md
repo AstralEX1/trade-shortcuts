@@ -73,14 +73,14 @@ Build with `npm run pack -- --hybrid https://your-approved-relay.example /tmp/tr
 | Switch apps, lock for 5 minutes, unlock, leave idle 2 minutes, terminate the host, reopen, switch/relaunch the plugin twice and disconnect/re-pair G2. Test package update and reinstall with fixture credentials. | Record actual heartbeat gaps separately for each OS. Stale private decisions pause, old lease fails, cold signer reconnects, private data refreshes, uncertain orders reconcile and stale cards cannot execute. Test ring-only flow, menu and root exit after resume. |
 | From a fresh install, select Try Demo, confirm one capped Testnet action on G2, repeat the tap and open History. | One exchange action, one attributable receipt with the actual outcome. No credentials or infrastructure settings required. |
 
-**Evidence ledger at preparation time**
+**Evidence ledger**
 
 | Evidence | Result |
 | --- | --- |
-| Source and documentation | Reviewed both code baselines, SDK surface, Even host guidance, Bybit authentication, permissions, execution and REST limits. |
-| Workstation | HTTPS route and CORS probes, systemd status, synthetic desktop Chrome HMAC/IndexedDB/export test. |
-| Existing simulator and earlier Bybit Testnet results | Legacy flow and historical server-side integration only. The judge guide’s test card is simulated. |
-| Installed local signer, live Hybrid Lite execution, physical G2/R1, iOS/Android lock/recovery | Pending phases 1 and 4. Neither an automated desktop check nor an old server-signed order qualifies. |
+| Automated checks | Full suite passes with synthetic Bybit fixtures, including the rule-triggered signed close, changed-condition rejection, a new position after a flat sample, duplicate confirmation, lost response, partial cancellation, signer replacement and separate relay budgets. Typecheck, app, site and verification EHPK builds pass. |
+| Desktop Chrome | Personal connected with a synthetic HMAC key. The existing editor saved and enabled the Hybrid liquidation template, and the lens preview showed its automatic review. The browser paper walkthrough reduced BTC from 0.050 to 0.025 and recorded it in History with zero external exchange requests. |
+| Even Hub Simulator | Personal onboarding and the review rendered. The simulator hid its WebView before the gesture and the app invalidated the review. Gesture-to-order qualification remains open. |
+| Installed local signer, authenticated Hybrid Lite execution, physical G2/R1 and iOS/Android lifecycle | Pending. The verification package uses a placeholder HTTPS origin. Build a private package for the approved relay before running the device checklist. |
 
 ## 5. Mainnet readiness is a separate decision
 

@@ -27,15 +27,29 @@ export function personalRuleMatches(rule: ShortcutRule, snapshot: PersonalSnapsh
   return evaluate(rule, snapshot, liqPrice, now, false)?.verdict === 'TRUE'
 }
 
+export function personalRuleTarget(store: Store, snapshot: PersonalSnapshot) {
+  const slot = 'personal:' + PERSONAL_SYMBOL + ':0'
+  const epoch = store.epochs()[slot]
+  const side = snapshot.position?.side
+  if (!side) {
+    if (epoch) store.saveEpoch(slot, null)
+    return null
+  }
+  if (epoch?.startsWith(side + ':')) return epoch
+  const next = side + ':' + crypto.randomUUID()
+  store.saveEpoch(slot, next)
+  return next
+}
+
 export function evaluatePersonalRules(
-  store: Store, snapshot: PersonalSnapshot, liqPrice: number | null, now: number,
+  store: Store, snapshot: PersonalSnapshot, target: string, liqPrice: number | null, now: number,
   issue: (rule: ShortcutRule, reason: string) => void,
 ) {
   const p = snapshot.position
   if (!p || !store.settings().notifications.glasses) return
   for (const rule of store.listShortcuts()) {
     if (!rule.enabled) continue
-    const key = `personal:${rule.id}:${p.symbol}:${p.positionIdx}:${p.side}`
+    const key = `personal:${rule.id}:${target}`
     const prev = store.trigger(key)
     const state = prev?.version === rule.version ? prev : initialTriggerState(rule.version)
     const evaluated = evaluate(rule, snapshot, liqPrice, now, state.phase === 'fired')
