@@ -66,7 +66,7 @@ npm run typecheck
 npm test
 npm run build
 npm run build:site
-npm run pack -- --hybrid https://relay.example.invalid /tmp/trade-shortcuts-hybrid.ehpk
+npm run pack -- --hybrid /tmp/trade-shortcuts-hybrid.ehpk
 ```
 
-The placeholder is for package verification only. Automated tests are not proof of installed-device or authenticated exchange behavior.
+Automated tests are not proof of installed-device or authenticated exchange behavior.

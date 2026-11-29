@@ -34,3 +34,7 @@ Use a dedicated Testnet UID for the shared Demo account and never connect that U
 ## Release gate
 
 Build `npm run pack -- --hybrid /tmp/trade-shortcuts-hybrid.ehpk` and publish the resulting package to the Even Hub Beta channel. The operator must verify the real origin, package ID/version, active tester membership, voice capability and authenticated Testnet execution before declaring the hosted flow ready. The source build does not deploy a relay or publish Beta. Keep the shared account dedicated to the demo, enable writes explicitly only after qualification, and run guests serially. Never use Mainnet credentials.
+
+## Diagnose a shared account read failure
+
+On the relay host, from the checkout, run `npm run check:demo` with the same protected environment as the running Hybrid service (the command also reads a local .env when present). It performs the same signed read and account validation as Try Demo, without placing orders, changing trading flags, or printing keys, account IDs or positions. A successful result confirms read access only; enable trading separately after qualification. If the service and command use different environment variables, the result does not diagnose the running service.
