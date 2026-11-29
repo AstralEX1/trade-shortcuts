@@ -226,22 +226,42 @@ function focusIndex(): number {
 let personalHostVisible = true
 let personalWindowVisible = true
 let updatePersonalPhone = () => {}
+let demoReadAt = 0
+let demoPositionsPolling = false
 const personal = personalMode ? createPersonalClient({
   request: personalRequest(api.DEFAULT_SERVER),
   foreground: () => personalHostVisible && exiting === 'none' && personalWindowVisible && !document.hidden && !quit,
   sessionChanged: session => {
     void interruptVoice(); voiceAskedKey='';
-    state=null;outcome=null;resultDeadline=null;boundedDeadline=null;execId='';review='';pick=undefined;hide='';cursor={key:'',at:0};detailOpen=false;positionsOpen=false
+    state=null;outcome=null;resultDeadline=null;boundedDeadline=null;execId='';review='';pick=undefined;hide='';cursor={key:'',at:0};detailOpen=false;positionsOpen=false;focus=0;focusKey='';demoReadAt=0;offline=false;needToken=false
     if(session) api.setOwnerSession(api.DEFAULT_SERVER,session.token); else api.clearOwnerSession()
   },
   changed: () => { updatePersonalPhone(); void draw() },
 }) : null
 const fullPersonal = () => personal?.state.snapshot?.fullEngine === true
+async function pollDemoPositions() {
+  if (!personal || personal.state.mode !== 'demo' || !personal.state.snapshot || personal.state.monitoringPaused ||
+    !personalHostVisible || !personalWindowVisible || document.hidden || quit || demoPositionsPolling) return
+  const epoch = api.sessionEpoch()
+  demoPositionsPolling = true
+  try {
+    const next = await api.getState(false)
+    if (epoch === api.sessionEpoch() && personal.state.mode === 'demo' && personalHostVisible && personalWindowVisible && !document.hidden && !quit) {
+      state = next
+      demoReadAt = Date.now()
+    }
+  } catch {
+    if (epoch === api.sessionEpoch() && personal.state.mode === 'demo') { state = null; demoReadAt = 0 }
+  } finally { demoPositionsPolling = false }
+  if (epoch === api.sessionEpoch()) void draw()
+}
 const current = () => {
   if (personal && !fullPersonal()) {
     const { review, snapshot, history, busy, message, lastProposalId, monitoringPaused, resultReview } = personal.state
     const receipt = history.find(row => row.proposalId === lastProposalId)
     return personalScreen({ review, cursor, mode: personal.state.mode, demoWritable: snapshot?.canTrade,
+      demoState: personal.state.mode === 'demo' && snapshot && !monitoringPaused && Date.now() - demoReadAt < 6000 ? state : null,
+      focus: focusIndex(),
       result: resultReview ? { review: resultReview, receipt, busy, status: message } : undefined,
       status: busy ? 'Checking Testnet…' : receipt ? personalStatus(receipt) : monitoringPaused ? 'Private monitoring paused' : message, voice: voiceText() })
   }
@@ -802,6 +822,10 @@ async function onPersonalEvent(event: HubEvent) {
     return
   }
   const card = personal.state.review
+  if (!card && personal.state.mode === 'demo' && sc.layout === 'main') {
+    if (is(OsEventTypeList.SCROLL_TOP_EVENT)) return moveFocus(-1)
+    if (is(OsEventTypeList.SCROLL_BOTTOM_EVENT)) return moveFocus(1)
+  }
   if (is(OsEventTypeList.DOUBLE_CLICK_EVENT)) {
     if (card) return personal.choose(card, 'dismiss')
     if (exiting !== 'none' || !bridge) return
@@ -1150,6 +1174,7 @@ if (import.meta.env.MODE === 'personal-direct') {
     if (personalHostVisible && !document.hidden && !quit) void draw()
   }, POLL_MS)
   setInterval(() => void personal.pollAccount(), 2000)
+  setInterval(() => void pollDemoPositions(), 2000)
   setInterval(() => void personal.serviceEngine(), 300)
   setInterval(() => {
     if (personal.state.history.some(row => !row.terminal) || (personal.state.lastProposalId && !personal.state.history.some(row => row.proposalId === personal.state.lastProposalId))) void personal.checkHistory()
