@@ -1,4 +1,4 @@
-import { PERSONAL_SLIPPAGE, personalCloseQty, type PersonalReview } from '../../shared/personal-wire.ts'
+import { PERSONAL_SLIPPAGE, personalCloseQty, type PersonalReview, type PersonalReceipt } from '../../shared/personal-wire.ts'
 import type { Execution, Position, Proposal, ServerState, Side } from '../../server/src/types.ts'
 import type { ConditionType } from '../../server/src/registry.ts'
 import { coin, price } from '../../server/src/format.ts'
@@ -71,6 +71,7 @@ export interface View {
   focus?: number
   /** Detail of the focused position is open */
   detail?: boolean
+  readOnlyDetail?: boolean
   quiet?: boolean
   positionsOpen?: boolean
   /** The server answered 401, so the phone page still needs the token */
@@ -258,9 +259,6 @@ const problemLine = (s: ServerState | null, v: View) =>
   (v.offline ? 'No connection to your server · retrying' : '') || (!s ? 'Connecting…' : '') ||
   (s?.error ? (s.updatedAt ? `Bybit data stale since ${hhmm(s.updatedAt)} · retrying` : `Bybit: ${s.error}`) : '')
 
-const sourceName = (s: ServerState | null) =>
-  s?.source === 'Demo data' || s?.source === 'Bybit demo' ? 'Bybit Demo' : s?.source || 'Bybit'
-
 function quiet(s: ServerState | null, v: View): Screen {
   const toast = v.offline || v.needToken ? null : s?.toast
   const status = v.voice || toast || ''
@@ -279,8 +277,7 @@ function main(s: ServerState | null, v: View): Screen {
   const focus = clampFocus(v.focus, n)
   const override = v.voice || problemLine(s, v)
   const problem = override || s?.toast || pauseLine(s, pausedMin)
-  const source = sourceName(s)
-  const head = problem || `${source} · ${n ? `${n} position${n === 1 ? '' : 's'}` : 'no open positions'}`
+  const head = problem || (n ? '' : 'No open positions')
   const text: Record<string, string> = { top: top(head, v.now), name: '', cur: '', price: '', loss: '', gain: '', flag: '', hint: '' }
   // A pause is a state you chose, not news: it stays at ordinary brightness for its 15 minutes.
   const tone: Record<string, number> = { ...TONE, top: problem && problem !== pauseLine(s, pausedMin) ? 4 : 3 }
@@ -341,7 +338,7 @@ function detail(p: Position, at: number, total: number, v: View): Screen {
   const liq = p.liqPrice > 0 ? `liq ${away(p.liqPrice, p.markPrice, dp)}` : ''
   const table = [stop, liq].filter(Boolean).join(' · ')
   const width = INNER_PX.hint - (total > 1 && !v.voice ? 60 : 0)
-  const gesture = [total > 1 && v.hints ? 'swipe: next position' : '', 'tap: close', 'double tap: back'].filter(Boolean).join(' · ')
+  const gesture = [total > 1 && v.hints ? 'swipe: next position' : '', v.readOnlyDetail ? '' : 'tap: close', 'double tap: back'].filter(Boolean).join(' · ')
   const hint = fit(v.voice || gesture, width)
   const place = total > 1 && !v.voice ? `${at + 1}/${total}` : ''
   return {
@@ -360,18 +357,27 @@ function detail(p: Position, at: number, total: number, v: View): Screen {
 const TAP: Record<Choice, string> = { dismiss: 'tap: dismiss', confirm: 'tap: confirm', ok: 'tap: OK', review: 'tap: review', close: 'tap: close', pick: 'tap: pick', 'ack-glasses-test': 'tap: OK' }
 
 export function personalScreen(o: {
-  review: PersonalReview | null; cursor: View['cursor']; status: string; mode?: 'personal' | 'demo' | null; demoWritable?: boolean
+  review: PersonalReview | null; cursor: View['cursor']; status: string; mode?: 'personal' | 'demo' | null; demoWritable?: boolean; voice?: string
+  result?: { review: PersonalReview; receipt?: PersonalReceipt; busy: boolean; status: string }
+  demoState?: ServerState | null; focus?: number; detail?: boolean; now?: number
 }): Screen {
-  if (o.mode === 'demo' && !o.review) return {
-    layout: 'quiet', key: 'demo', text: { top: 'Demo',
-      risk: o.demoWritable ? fit(o.status || 'Open a review on your phone', INNER_PX.risk) : 'Read-only preview' },
-    tone: { ...TONE }, icon: '', choices: [], at: 0, card: null,
+  if (o.result) return personalResult(o.result, o.cursor)
+  if (o.mode === 'demo' && !o.review && o.demoState) {
+    const state = { ...o.demoState, toast: null, toastAlertId: undefined }
+    const view = { focus: o.focus, hints: true, now: o.now, voice: o.voice, readOnlyDetail: true }
+    const ranked = rankPositions(state.positions)
+    const at = clampFocus(o.focus, ranked.length)
+    if (o.detail && !state.error && ranked[at]) return { ...detail(ranked[at], at, ranked.length, view), key: 'demo-detail' }
+    return { ...main(state, view), key: 'demo-positions' }
   }
   const card = o.review
-  if (!card) return {
-    layout: 'quiet', key: 'personal', text: { top: '',
-      risk: fit(o.status || 'Open a review on your phone', INNER_PX.risk) },
-    tone: { ...TONE }, icon: '', choices: [], at: 0, card: null,
+  if (!card) {
+    const status = o.mode === 'demo' ? 'Demo · ' + (o.status || 'Loading Testnet positions…')
+      : o.status || (o.mode === 'personal' ? 'Loading Testnet positions…' : 'Connect Bybit or Try Demo on phone')
+    return {
+      layout: 'quiet', key: o.mode === 'demo' ? 'demo' : 'personal',
+      text: { top: fit(status, INNER_PX.top) }, tone: { ...TONE }, icon: '', choices: [], at: 0, card: null,
+    }
   }
   const p = card.snapshot.position
   const qty = card.closePercent === undefined ? p.qty : personalCloseQty(p, card.closePercent)
@@ -381,11 +387,39 @@ export function personalScreen(o: {
     head: { who: `${coin(p.symbol)} ${sideWord(p.side)}`, why: card.rule ? lensWhy(card.rule.reason) : 'Market close', queue: '' },
     labels: ['Dismiss', `Close ${card.closePercent ?? '100'}% · ${qty} ${coin(p.symbol)}`], choices: ['dismiss', 'confirm'],
     hint: at => at ? `${TAP.confirm} · market · max ${PERSONAL_SLIPPAGE}% worse price` : `swipe: choose · ${TAP.dismiss}`,
-  }, { cursor: o.cursor })
+  }, { cursor: o.cursor, voice: o.voice })
 }
 
+function personalResult(o: NonNullable<Parameters<typeof personalScreen>[0]['result']>, cursor: View['cursor']): Screen {
+  const { review, receipt } = o
+  const p = review.snapshot.position
+  let icon: IconName = 'clock'
+  let why = o.busy ? 'Checking position…' : o.status || 'Check History for the outcome'
+  let comment = ''
+  if (receipt) {
+    switch (receipt.status) {
+      case 'AUTHORIZED': case 'VALIDATING': why = 'Checking position…'; break
+      case 'SUBMITTING': why = 'Sending order…'; break
+      case 'ACKNOWLEDGED': why = 'Sent · waiting for the fill'; break
+      case 'FILLED': icon = 'check'; why = `Closed ${receipt.filledQty} BTC · avg ${price(receipt.avgPrice)}`; break
+      case 'PARTIALLY_FILLED': icon = 'half'; why = `Filled ${receipt.filledQty} of ${receipt.requestedQty} BTC`; if (receipt.terminal) comment = 'Remainder ended'; break
+      case 'REJECTED': icon = 'reject'; why = 'Order rejected'; comment = receipt.detail; break
+      case 'UNKNOWN': icon = 'question'; why = 'Outcome unknown · check Bybit'; break
+      case 'EXPIRED': case 'SUPERSEDED': case 'DISMISSED': icon = 'hourglass'; why = 'Review ended · nothing sent'; break
+    }
+  } else if (!o.busy && /reply lost/i.test(o.status)) { icon = 'question'; why = 'No reply · check Bybit' }
+  const sc = framed({ layout: 'alert', key: 'personal:' + review.id, card: null, icon,
+    head: { who: `${coin(p.symbol)} ${sideWord(p.side)}`, why, queue: '' }, labels: [], choices: [],
+    hint: () => receipt?.terminal ? '' : 'Check History for order status',
+  }, { cursor })
+  if (comment) { sc.text.opt1 = fit(comment, INNER_PX.opt1); sc.tone.opt1 = 2 }
+  return sc
+}
+
+export const voiceConfirmable = (sc: Screen) => sc.choices.includes('confirm') && !sc.card?.picks
+
 function framed(o: { layout: 'alert' | 'review'; key: string; head: Record<string, string>; labels: string[]; choices: Choice[]; icon: IconName; card: Proposal | null; hint: (at: number) => string }, v: Pick<View, 'cursor' | 'voice'>): Screen {
-  const at = v.cursor?.key === o.key ? Math.min(v.cursor.at, o.labels.length - 1) : 0 // Dismiss first: a stray tap must not trade
+  const at = v.cursor?.key === o.key ? Math.max(0, Math.min(v.cursor.at, o.labels.length - 1)) : 0 // Dismiss first: a stray tap must not trade
   const text: Record<string, string> = { frame: '', opt1: '', opt2: '', hint: fit(v.voice || o.hint(at), INNER_PX.hint) } // the mic bar, a countdown or a voice note
   for (const [box, t] of Object.entries(o.head)) text[box] = t.split('\n').map(l => (box === 'queue' ? l && alignRight(l, INNER_PX.queue) : fit(l, INNER_PX[box]))).join('\n')
   const tone: Record<string, number> = { ...TONE, queue: o.head.queue === 'TEST' || o.head.queue === 'NEW' ? 4 : TONE.queue } // a warning, not a counter
@@ -496,12 +530,12 @@ function result(o: Outcome, v: View): Screen {
   const sc = framed({
     layout, key: `${layout}:${o.card.id}`, card: null, icon,
     head: layout === 'review' ? { ask: status, terms: why } : { who: status, why, queue: '' },
-    labels: label ? [label] : [], choices: label ? ['close'] : [],
-    hint: () => (label ? `tap: ${label === 'OK' ? label : label.toLowerCase()}` : 'waiting for Bybit · double tap: hide'),
+    labels: [], choices: [],
+    hint: () => (o.lost || e?.status === 'UNKNOWN' ? 'Check History and Bybit' : label ? '' : 'waiting for Bybit · double tap: hide'),
   }, v)
   if (extra) {
-    sc.text.opt2 = fit(extra, INNER_PX.opt2)
-    sc.tone.opt2 = 2
+    sc.text.opt1 = fit(extra, INNER_PX.opt1)
+    sc.tone.opt1 = 2
   }
   return sc
 }
@@ -563,5 +597,5 @@ export function previewText(sc: Screen): string {
   cols[0] = cols[0].map((l, i) => cur[i] || l)
   for (let i = cols[0].length; i < cur.length; i++) cols[0][i] = cur[i]
   const rows = cols[0].map((_, i) => cols.map(c => (c[i] ?? '').trim()).filter(Boolean).join('  ')).filter(Boolean)
-  return [t.top.replace(/ {2,}/, '   '), ...rows, ...(t.hint ? ['', t.hint] : [])].join('\n')
+  return [...(t.top ? [t.top.replace(/ {2,}/, '   ')] : []), ...rows, ...(t.hint ? ['', t.hint] : [])].join('\n')
 }

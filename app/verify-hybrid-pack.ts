@@ -7,10 +7,11 @@ const shellElements = new Set(['html', 'head', 'meta', 'link', 'title', 'body', 
 const secretMarker = /-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----|\bgh[pousr]_[A-Za-z0-9]{30,}|\bgithub_pat_[A-Za-z0-9_]{45,}/
 
 export function verifyHybridPackInputs(dist: string, manifest: Manifest, origin: string) {
-  const [network] = manifest.permissions ?? []
-  if (manifest.permissions?.length !== 1 || network?.name !== 'network' ||
-    network.whitelist?.length !== 1 || network.whitelist[0] !== origin) {
-    throw new Error('Hybrid package requires exactly one matching network permission')
+  const [network, microphone] = manifest.permissions ?? []
+  if (manifest.permissions?.length !== 2 || network?.name !== 'network' ||
+    network.whitelist?.length !== 1 || network.whitelist[0] !== origin ||
+    microphone?.name !== 'g2-microphone' || microphone.whitelist !== undefined) {
+    throw new Error('Hybrid package requires exactly one matching network permission and G2 microphone permission')
   }
 
   const files = new Set<string>()

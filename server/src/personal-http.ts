@@ -6,7 +6,7 @@ import {
   OWNER_API_PREFIX, type PersonalEnvelope, type PersonalMonitorResult, type PersonalOperation, type PersonalReceipt, type PersonalReview, type PersonalSnapshot,
 } from '../../shared/personal-wire.ts'
 import { closeProposal, saveExecutionOutcome } from './execute.ts'
-import { HttpError, readBody, send } from './http.ts'
+import { HttpError, readBody, send, type Transcribe } from './http.ts'
 import { createPersonalBybit, PersonalBybitError, PersonalRequestNotSent, type PersonalRequest } from './personal-bybit.ts'
 import { bestPersonalOrderEvidence, personalBalance, personalPosition, validOrderId, verifyPersonalKey } from './personal-state.ts'
 import { ownerApi } from './owner-api.ts'
@@ -58,7 +58,7 @@ export function createPersonalServer(o: {
   market?: HybridMarket
   demoReader?: HybridPrivateReads
   ownerStore?: (owner: string) => ReturnType<typeof createStore>
-  relayIp?: string; fullEngine?: boolean
+  relayIp?: string; fullEngine?: boolean; transcribe?: Transcribe
   transmit?: (request: PersonalRequest) => Promise<Response>
 }) {
   const { store, uid, clock = Date.now } = o
@@ -84,10 +84,10 @@ export function createPersonalServer(o: {
   let budgetSince = clock()
   let admissions = 0
   const budgets = new Map<string, typeof perOwner>()
-  const perOwner = { browse: 180, monitor: 80, review: 60, reconcile: 90, engine: 600 }
-  const perRelay = { browse: 100, monitor: 80, review: 48, reconcile: 48, engine: 240 }
+  const perOwner = { browse: 180, monitor: 80, review: 60, reconcile: 90, engine: 600, voice: 8 }
+  const perRelay = { browse: 100, monitor: 80, review: 48, reconcile: 48, engine: 240, voice: 4 }
   let burstSince = clock()
-  let burst = { browse: 0, monitor: 0, review: 0, reconcile: 0, engine: 0 }
+  let burst = { browse: 0, monitor: 0, review: 0, reconcile: 0, engine: 0, voice: 0 }
   let demoRead: ReturnType<DemoSigner['read']> | undefined
   let nextDemoRead = 0
   let demoRecovery: { id: string; nextAt: number } | undefined
@@ -106,9 +106,9 @@ export function createPersonalServer(o: {
     const now = clock()
     if (now - burstSince >= 5000) {
       burstSince = now
-      burst = { browse: 0, monitor: 0, review: 0, reconcile: 0, engine: 0 }
+      burst = { browse: 0, monitor: 0, review: 0, reconcile: 0, engine: 0, voice: 0 }
     }
-    const budget = budgets.get(owner) ?? { browse: 0, monitor: 0, review: 0, reconcile: 0, engine: 0 }
+    const budget = budgets.get(owner) ?? { browse: 0, monitor: 0, review: 0, reconcile: 0, engine: 0, voice: 0 }
     budgets.set(owner, budget)
     if (budget[lane] >= perOwner[lane] || burst[lane] >= perRelay[lane]) {
       throw new HttpError(429, 'Session request budget exhausted')
@@ -245,7 +245,7 @@ export function createPersonalServer(o: {
           privateCall: (method, path, params) => broker.request({ method, path, params }), publicInstrument: market?.instrument, now: clock })
         return { broker, exchange: { ...adapter, ...market } }
       })() : undefined
-      api = ownerApi(o.ownerStore(full ? 'account-' + sha(session.accountId) : session.owner), clock, active, market, reader, session.mode === 'personal', full)
+      api = ownerApi(o.ownerStore(full ? 'account-' + sha(session.accountId) : session.owner), clock, active, market, reader, session.mode === 'personal', full, o.transcribe)
       owners.set(digest, api)
     }
     return api
@@ -556,7 +556,7 @@ export function createPersonalServer(o: {
       }
       if ('owner' in lease && typeof lease.owner === 'string') disarm(lease.owner)
       return { token, resumeToken, mode: lease.mode, generation: lease.generation, expiresAt: lease.expiresAt,
-        ...(o.relayIp && { relayIp: o.relayIp }), ...(fullEngine && lease.mode === 'personal' && { fullEngine: true }) }
+        ...(o.relayIp && { relayIp: o.relayIp }), ...(fullEngine && lease.mode === 'personal' && { fullEngine: true }), ...(o.transcribe && o.ownerStore && { voice: true }) }
     }
     const session = journal.session(tokenDigest)
     if (!session) throw missing()
@@ -763,7 +763,10 @@ export function createPersonalServer(o: {
         const digest = sha(token!)
         const session = journal.session(digest)
         if (!session?.keyDigest) throw missing()
-        charge(session.owner, 'browse')
+        if (path === OWNER_API_PREFIX + '/voice') {
+          if (!o.transcribe) throw missing()
+          charge(session.owner, 'voice')
+        } else charge(session.owner, 'browse')
         const api = ownerRuntime(digest)
         req.url = '/api' + path.slice(OWNER_API_PREFIX.length)
         return await api.handle(req, res)

@@ -1,4 +1,5 @@
-import { h } from './phone/ui.ts'
+import { h, rowSwitch } from './phone/ui.ts'
+import * as api from './api.ts'
 import { type createPersonalClient } from './personal-client.ts'
 import { importPersonalKey, signPersonal } from './personal-signer.ts'
 import { PERSONAL_ORDER_REF, validPersonalPosition, type PersonalReceipt } from '../../shared/personal-wire.ts'
@@ -63,11 +64,18 @@ export function mountPersonalPhone(root: HTMLElement, client: ReturnType<typeof 
   const glasses = h('span', { id: 'glasses', class: 'row__value' }, 'Looking for glasses…')
   const clock = h('p', { class: 'footnote' })
   const guidance = h('p', { class: 'footnote', id: 'personal-guidance' })
+  const voice = rowSwitch(api.voiceAnswersOn(), 'hybrid-voice-label', (on, el) => {
+    if (el.disabled) return
+    api.setVoiceAnswers(on)
+    el.setAttribute('aria-checked', String(on))
+  }, true)
+  const voiceHelp = h('p', { class: 'footnote' }, 'Voice is unavailable on this relay.')
+  const voiceGroup = h('div', { class: 'group', hidden: true }, h('div', { class: 'row row--switch' }, h('span', { id: 'hybrid-voice-label' }, 'Answer alerts by voice'), voice), voiceHelp)
   root.append(
     h('header', { class: 'nav' }, h('h1', { class: 'title-large' }, 'Trade Shortcuts')),
     info,
     h('div', { class: 'group' }, h('div', { class: 'row' }, h('span', {}, 'Glasses'), glasses)),
-    form, account, guidance, actions, message, clock,
+    form, account, guidance, actions, voiceGroup, message, clock,
     recovery,
     h('p', { class: 'footnote' }, 'Closing the plugin can end your session. Personal History is tied to the verified Testnet account; Demo History is tied to the guest session. Save the order reference if an outcome is uncertain.'),
     h('h2', { class: 'group-label' }, 'Lens now'),
@@ -88,6 +96,10 @@ export function mountPersonalPhone(root: HTMLElement, client: ReturnType<typeof 
     replace.disabled = !ready || busy
     form.hidden = !!snapshot
     actions.hidden = !snapshot && !mode
+    voiceGroup.hidden = !snapshot
+    voice.disabled = !client.state.voiceAvailable
+    voice.setAttribute('aria-checked', String(client.state.voiceAvailable && api.voiceAnswersOn()))
+    voiceHelp.textContent = client.state.voiceAvailable ? 'Say yes or no after the review appears. A spoken yes starts a cancellable 5 s countdown. Audio is transcribed by OpenAI.' : 'Voice is unavailable on this relay.'
     shortcuts.hidden = !snapshot
     shortcuts.textContent = mode === 'personal' ? 'Open Shortcuts' : 'Open notifications'
     refresh.disabled = !snapshot || busy

@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import type { PersonalReview } from '../../shared/personal-wire.ts'
+import type { PersonalReview, PersonalReceipt } from '../../shared/personal-wire.ts'
 
 test('Personal G2 displays status without an account header', async () => {
   const { personalScreen } = await import('../src/view.ts')
   const screen = personalScreen({ review: null, mode: 'personal', cursor: undefined, status: 'Private monitoring paused' })
-  assert.equal(screen.text.top, '')
-  assert.match(screen.text.risk, /^Private monitoring paused/)
+  assert.match(screen.text.top, /^Private monitoring paused/)
+  const initial = personalScreen({ review: null, mode: null, cursor: undefined, status: '' })
+  assert.match(initial.text.top, /Connect Bybit or Try Demo/)
 })
 
 test('Personal and Demo G2 cards show the close terms and start on Dismiss', async () => {
@@ -36,9 +37,8 @@ test('Personal and Demo G2 cards show the close terms and start on Dismiss', asy
 test('Demo on G2 offers no trade from the read-only screen', async () => {
   const { personalScreen } = await import('../src/view.ts')
   const screen = personalScreen({ review: null, mode: 'demo', cursor: undefined, status: '' })
-  assert.equal(screen.text.top, 'Demo')
+  assert.match(screen.text.top, /^Demo · Loading Testnet positions/)
   assert.equal(screen.choices.length, 0)
-  assert.equal(screen.text.risk, 'Read-only preview')
 })
 
 test('Personal G2 shows the actual rounded partial-close quantity before confirmation', async () => {
@@ -51,4 +51,24 @@ test('Personal G2 shows the actual rounded partial-close quantity before confirm
   const screen = personalScreen({ review, cursor: undefined, mode: 'personal', status: '' })
   assert.match(screen.text.opt2, /Close 50% · 0.002 BTC/)
   assert.equal(screen.at, 0)
+})
+
+
+test('Demo result keeps the original card key and frame without a second confirmation', async () => {
+  const { personalScreen } = await import('../src/view.ts')
+  const review: PersonalReview = { id: 'demo-close', orderLinkId: 'hl-' + 'a'.repeat(32), expiresAt: 10,
+    snapshot: { account: 'Shared Testnet account', observedAt: 1, position: { symbol: 'BTCUSDT', side: 'Buy', positionIdx: 0,
+      epoch: '1', qty: '0.004', markPrice: '50000', qtyStep: '0.001', minQty: '0.001', maxQty: '1', minNotional: '5' } } }
+  const before = personalScreen({ review, mode: 'demo', cursor: undefined, status: '' })
+  const receipt: PersonalReceipt = { id: 'exec', proposalId: review.id, orderLinkId: review.orderLinkId, requestedQty: '0.004',
+    status: 'FILLED', terminal: true, filledQty: 0.004, avgPrice: 49900, updatedAt: 1, detail: '' }
+  for (const evidence of [undefined, {...receipt, status: 'ACKNOWLEDGED' as const, terminal: false}, receipt, {...receipt, status: 'REJECTED' as const, detail: 'Order rejected'}]) {
+    const sc = personalScreen({ review: null, mode: 'demo', cursor: { key: before.key, at: 1 }, status: '',
+      result: { review, receipt: evidence, busy: !evidence, status: '' } })
+    assert.equal(sc.key, before.key)
+    assert.equal(sc.layout, before.layout)
+    assert.deepEqual(sc.choices, [])
+    assert.equal(sc.at, 0)
+    if (evidence?.status === 'FILLED') assert.match(sc.text.why, /Closed 0.004 BTC/)
+  }
 })

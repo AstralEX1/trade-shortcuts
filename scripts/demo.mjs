@@ -12,8 +12,22 @@ if (major < 22 || (major === 22 && minor < 18)) fail(`Node.js 22.18 or later is 
 process.chdir(fileURLToPath(new URL('..', import.meta.url)))
 const win = process.platform === 'win32'
 const [flag, address, ...extra] = process.argv.slice(2)
-if ((flag !== undefined && flag !== '--qr') || extra.length) fail('Usage: npm run demo -- [--qr [LAN-IP]]')
+if (![undefined, '--qr', '--paper', '--hybrid'].includes(flag) || extra.length || (flag === '--paper' && address)) fail('Usage: npm run demo -- [--hybrid [HTTPS-RELAY] | --paper | --qr [LAN-IP]]')
 const qr = flag === '--qr'
+const paper = qr || flag === '--paper'
+const hybrid = !paper
+let relayOrigin = ''
+if (hybrid) {
+  const configured = address || process.env.VITE_TRADE_SHORTCUTS_BACKEND_ORIGIN
+  if (configured) {
+    try {
+      const relay = new URL(configured)
+      if (relay.protocol !== 'https:' || relay.pathname !== '/' || relay.search || relay.hash || relay.username || relay.password ||
+          /(?:^|\.)bybit\.com$/i.test(relay.hostname)) throw new Error()
+      relayOrigin = relay.origin
+    } catch { fail('Use a dedicated HTTPS Hybrid relay origin, without a path or credentials.') }
+  }
+}
 const lanAddresses = [...new Set(Object.values(networkInterfaces()).flat()
   .filter(ip => ip.family === 'IPv4' && !ip.internal && /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(ip.address))
   .map(ip => ip.address))]
@@ -27,13 +41,12 @@ if (!existsSync('node_modules/.package-lock.json')) {
   if (spawnSync('npm', ['ci'], { stdio: 'inherit', shell: win }).status !== 0) fail('npm ci failed, see above')
 }
 
-// Separate loopback port and fresh in-memory account on every run, even in a configured checkout.
-const port = 8788
+const port = paper ? 8788 : 8789
 const appPort = 5173
 const token = randomBytes(32).toString('hex')
 const appHost = lan ?? 'localhost'
 const url = `http://${appHost}:${appPort}`
-for (const [p, host] of [[port, '127.0.0.1'], [appPort, appHost], ...(qr ? [] : [[9898, '127.0.0.1']])]) {
+for (const [p, host] of [...(relayOrigin ? [] : [[port, '127.0.0.1']]), [appPort, appHost], ...(qr ? [] : [[9898, '127.0.0.1']])]) {
   if (await listening(p, host)) fail(`Port ${p} is in use. Close the earlier demo and try again.`)
 }
 
@@ -90,26 +103,36 @@ try {
       },
     })
   }
-  start(process.execPath, ['server/src/main.ts'], {
-    APP_TOKEN: token, EXCHANGE: 'fake', PAPER_DEMO: '1', PUBLIC_DEMO: '1', HOST: '127.0.0.1', PORT: String(port),
-    OPENAI_API_KEY: '', BYBIT_API_KEY: '', BYBIT_API_SECRET: '',
-  })
-  await waitFor(port, '127.0.0.1', 'server')
+  if (paper) {
+    start(process.execPath, ['server/src/main.ts'], {
+      APP_TOKEN: token, EXCHANGE: 'fake', PAPER_DEMO: '1', PUBLIC_DEMO: '1', HOST: '127.0.0.1', PORT: String(port),
+      OPENAI_API_KEY: '', BYBIT_API_KEY: '', BYBIT_API_SECRET: '',
+    })
+    await waitFor(port, '127.0.0.1', 'server')
+  } else if (!relayOrigin) {
+    start(process.execPath, ['--env-file-if-exists=.env', 'server/src/hybrid-main.ts'], { PERSONAL_PORT: String(port) })
+    await waitFor(port, '127.0.0.1', 'Hybrid server')
+  }
   if (qr) {
     if (spawnSync('npm', ['exec', '--', 'evenhub', 'qr', '--url', url], { stdio: 'inherit', shell: win }).status !== 0) {
       throw new Error('The Even Hub CLI could not generate the QR code.')
     }
     console.log('Scan the QR in Even Realities → Even Hub → Developer section → Scan QR. Keep the app open.')
   } else {
-    start('npm', ['run', 'dev', '--', '--mode', 'paper', '--strictPort'], { APP_TOKEN: token, PORT: String(port) })
+    start('npm', ['run', 'dev', '--', '--mode', paper ? 'paper' : 'personal', '--strictPort'], paper
+      ? { APP_TOKEN: token, PORT: String(port) }
+      : { PERSONAL_PORT: String(port), VITE_TRADE_SHORTCUTS_BACKEND_ORIGIN: relayOrigin })
     await waitFor(appPort, appHost, 'app')
     start('npm', ['run', 'sim', '--', '--automation-port', '9898'])
     await waitFor(9898, '127.0.0.1', 'simulator')
     console.log('Use the simulator’s Browser window for phone controls and Glasses Display for the lens.')
   }
-  console.log(`Trade Shortcuts demo is running.
+  console.log(paper ? `Trade Shortcuts paper demo is running.
 Wait for the BTC “Near liquidation · half” alert. Swipe down (Down in the simulator) to “Close 50%”, then tap (Click).
-Check the fill on the lens and in phone History. Ctrl+C stops everything. Restart for a fresh paper account.`)
+Check the fill on the lens and in phone History. Ctrl+C stops everything. Restart for a fresh paper account.` : `Trade Shortcuts Hybrid Testnet is running (${relayOrigin || 'local relay'}).
+In the simulator Browser choose Connect Bybit Testnet or Try Demo. No Paper fallback.
+The lens opens positions after connection. Try Demo needs a prepared shared Testnet account; only the bounded BTC close is executable.
+Ctrl+C stops the local processes.`)
 } catch (error) {
   console.error(error.message)
   stop(1)

@@ -1,4 +1,4 @@
-import { createApiHandler, HttpError } from './http.ts'
+import { createApiHandler, HttpError, type Transcribe } from './http.ts'
 import { createNotifier } from './notify.ts'
 import { STARTER_RULES, TEMPLATES, VOICE_SEEDS, CLOSE_SEED, type Template } from './registry.ts'
 import { createSession } from './session.ts'
@@ -20,7 +20,7 @@ const personalTemplates: Template[] = TEMPLATES.filter(t => t.draft.action.type 
   t.draft.conditions.items.every(c => c.type === 'NEAR_LIQUIDATION' || c.type === 'PROFIT' || c.type === 'LOSS'))
 
 export function ownerApi(
-  store: Store, clock: () => number, active: () => boolean, market?: HybridMarket, reader?: HybridPrivateReads, personal = false, full?: { exchange: Exchange; broker: ReturnType<typeof createEngineBroker> },
+  store: Store, clock: () => number, active: () => boolean, market?: HybridMarket, reader?: HybridPrivateReads, personal = false, full?: { exchange: Exchange; broker: ReturnType<typeof createEngineBroker> }, transcribe?: Transcribe,
 ) {
   if (!personal || full) store.seed(STARTER_RULES)
   if (full) {
@@ -30,7 +30,7 @@ export function ownerApi(
   const notifier = createNotifier({ store, clock })
   const session = createSession(full?.exchange ?? { ...offline, ...market, ...reader }, store, clock, notifier.route, !!reader && !full, !!full)
   const handle = createApiHandler({
-    session, store, notifier, token: '',
+    session, store, notifier, token: '', transcribe,
     source: full ? 'Personal Testnet' : reader ? 'Shared Testnet account · notification monitoring' : 'Testnet · monitoring paused',
   }, { active, ...(full ? { fullEngine: true, confirm: (p, run) => p.status !== 'PENDING' || p.simulated ? run() : full.broker.confirm(p, run) } : personal ? { supports: personalRuleSupported, templates: personalTemplates } : {}) })
   let reading: Promise<void> | undefined

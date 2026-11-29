@@ -37,16 +37,17 @@ try {
   const network = manifest.permissions.find((permission: { name: string }) => permission.name === 'network')
   network.whitelist = origins
   if (personal || hybrid || direct) {
+    if (hybrid) manifest.version = '0.1.8'
     manifest.package_id = personal ? 'com.tradeshortcuts.personalpoc' : hybrid ? 'com.tradeshortcuts.hybridlite' : 'com.tradeshortcuts.personalprobe'
-    manifest.name = personal ? 'Shortcuts Testnet' : hybrid ? 'Shortcuts Hybrid' : 'Testnet Probe'
-    manifest.tagline = personal ? 'Confirm a read-backed Testnet close on G2' : hybrid ? 'Connect Testnet or Try Demo on G2' : 'Read-only Testnet network diagnostic'
+    manifest.name = personal ? 'Shortcuts Testnet' : hybrid ? 'Trade Shortcuts' : 'Testnet Probe'
+    manifest.tagline = personal ? 'Confirm a read-backed Testnet close on G2' : hybrid ? 'Trading alerts and confirmations on G2' : 'Read-only Testnet network diagnostic'
     manifest.description = personal
       ? 'A private pilot for one BTCUSDT reduce-only Testnet close. Keys stay in the phone WebView. Confirmation uses G2 or R1.'
       : hybrid
-        ? 'Connect a Personal Bybit Testnet key or try the shared Testnet account. Review a capped BTCUSDT close on G2 and see the verified result in History. Personal signing stays on the phone.'
+        ? 'Build Personal Bybit Testnet shortcuts or try a bounded close on the shared Testnet account. Review exact trades on G2 by gesture or voice. Personal signing stays on the phone.'
         : 'Checks a single signed Bybit Testnet read from an installed Even Hub WebView.'
-    network.desc = personal || hybrid ? 'Sends bounded requests to the Trade Shortcuts Testnet relay.' : 'Reads key information from Bybit Testnet.'
-    manifest.permissions = [network]
+    network.desc = personal || hybrid ? 'Connects to the Trade Shortcuts Testnet relay.' : 'Reads key information from Bybit Testnet.'
+    manifest.permissions = hybrid ? [network, manifest.permissions.find((permission: { name: string }) => permission.name === 'g2-microphone')] : [network]
   }
   writeFileSync(manifestPath, JSON.stringify(manifest))
   execFileSync('npm', ['run', 'build', '--', '--mode', mode, '--outDir', dist], {

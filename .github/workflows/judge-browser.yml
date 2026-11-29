@@ -1,0 +1,39 @@
+name: Sandbox judge browser evidence
+
+on:
+  push:
+    branches:
+      - main
+      - feat/hybrid-voice-confirmation
+  workflow_dispatch:
+
+jobs:
+  judge-browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm install --no-save --package-lock=false playwright
+      - run: npx playwright install --with-deps chromium
+      - run: npm run build:sandbox
+      - name: Exercise browser walkthrough and capture evidence
+        run: |
+          npx vite preview --config site/sandbox/vite.config.ts --host 127.0.0.1 --port 5199 --strictPort > "$RUNNER_TEMP/sandbox.log" 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:5199/ >/dev/null; then break; fi
+            sleep 1
+          done
+          node scripts/judge-browser-evidence.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: sandbox-judge-evidence
+          path: .server-tmp/sandbox-evidence/
+          if-no-files-found: warn

@@ -2,7 +2,7 @@
 
 Trading alerts and order confirmations for [Even Realities G2](https://www.evenrealities.com/). Build a shortcut on your phone; review the exact action on your glasses before anything is sent.
 
-**[Try the browser demo](https://tradeshortcuts.xyz/sandbox/#liquidation)** · **[Try on G2 / Simulator](docs/judge-testing.md)** · [Website](https://tradeshortcuts.xyz/) · [Pitch](https://x.com/AstralEX163/status/2126603447172841705)
+**[Try the browser demo](https://tradeshortcuts.xyz/sandbox/#liquidation)** · **[Try on your G2 — Bybit Testnet](docs/judge-testing.md#try-on-your-g2)** · **[Try in Even Hub Simulator](docs/judge-testing.md#try-in-even-hub-simulator)** · [Website](https://tradeshortcuts.xyz/) · [Pitch](https://x.com/AstralEX163/status/2126603447172841705)
 
 ## Try it
 
@@ -12,15 +12,7 @@ Trading alerts and order confirmations for [Even Realities G2](https://www.evenr
 
 No account, credentials, installation or funds are needed. The [hosted phone app](https://tradeshortcuts.xyz/phone/) also uses a fake-only paper backend.
 
-For the official Even Hub Simulator or your own G2, clone the repository with Node.js 22.18+ installed:
-
-```sh
-git clone https://github.com/AstralEX1/trade-shortcuts.git
-cd trade-shortcuts
-npm run demo
-```
-
-Use `npm run demo -- --qr` for a paired G2 on a private Wi-Fi network. [Full judge instructions](docs/judge-testing.md).
+**On G2:** use the hosted Bybit Testnet shared-account demo through the current Hybrid Beta invitation. [Judge walkthrough](docs/judge-testing.md#try-on-your-g2). **Without glasses:** [Even Hub Simulator](docs/judge-testing.md#try-in-even-hub-simulator) opens Hybrid Testnet onboarding (own Testnet API key or Try Demo). Use `npm run demo -- --hybrid https://your-approved-relay.example` for the maintainer's relay, or `npm run demo -- --paper` for the seeded offline walkthrough. [Local QR](docs/judge-testing.md#local-qr-on-your-own-g2) remains an optional developer fallback.
 
 ## Product
 
@@ -53,12 +45,12 @@ Hybrid Testnet keeps the Personal API secret on the phone. Cloud processes accou
 | Personal Testnet | Original 13 conditions, 10 actions and 12 templates; USDT linear derivatives, UTA 2.0 cross/isolated; local signing |
 | Try Demo | Shared operator-prepared Testnet position, separate guest history |
 
-Personal uses the original rule engine, editor, proposal review and History. Demo remains a bounded shared-account close trial. Monitoring requires a foreground signer; voice transcription is not enabled in Hybrid. A private HTTPS relay and installed package are required for an authenticated trial. Automated fixture tests do not qualify physical G2/R1, installed iOS/Android or authenticated live Testnet execution. Mainnet is disabled. [Hybrid testing instructions](docs/judge-testing.md#hybrid-lite-testnet-rehearsal-private-pilot).
+Personal uses the original rule engine, editor, proposal review and History. Demo remains a bounded shared-account close trial. Monitoring requires a foreground signer; voice confirmation is available in Hybrid when the relay has `OPENAI_API_KEY` configured and voice is not explicitly disabled; actual audio and installed-device behavior still require qualification. The hosted judge path uses the maintainer's HTTPS relay and Hybrid Beta package. Automated fixture tests do not qualify physical G2/R1, installed iOS/Android or authenticated live Testnet execution. Mainnet is disabled. [Hosted relay deployment](docs/deployment.md).
 
 ## Stack
 
 Even Hub SDK · TypeScript · Node.js · SQLite · Vite · React / Base UI.
 
-Built for the Heads Up Hackathon, Exchanges & Stocks track.
+Built for the [Heads Up Hackathon](https://dorahacks.io/hackathon/even-realities/detail), Exchanges & Stocks track (Bybit). [Submission checklist](docs/hackathon.md). Demo video: [pitch](https://x.com/AstralEX163/status/2126603447172841705) / [paper demo clip](assets/demo.mp4). The public Git history records no commits before November 23, 2026; third-party SDKs and libraries pre-existed the event. No funds are held by Trade Shortcuts.
 
 [MIT License](LICENSE) · [Privacy policy](https://tradeshortcuts.xyz/privacy.html)
