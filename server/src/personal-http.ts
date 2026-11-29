@@ -54,6 +54,7 @@ export function createPersonalServer(o: {
   demoSnapshot?: () => Promise<PersonalSnapshot>
   demoSigner?: DemoSigner
   demoWritesEnabled?: () => boolean
+  personalWritesEnabled?: () => boolean
   market?: HybridMarket
   demoReader?: HybridPrivateReads
   ownerStore?: (owner: string) => ReturnType<typeof createStore>
@@ -65,6 +66,7 @@ export function createPersonalServer(o: {
   const journal = store.openPersonalJournal(uid)
   const exchange = createPersonalBybit(o.transmit)
   const demoWritesEnabled = o.demoWritesEnabled ?? (() => true)
+  const personalWritesEnabled = o.personalWritesEnabled ?? (() => true)
   const demoPaused = () => new HttpError(409, 'Shared Testnet trading is paused')
   const reads = createHybridReads(clock)
   const loadInstrument = () => exchange({ kind: 'instruments' })
@@ -229,7 +231,9 @@ export function createPersonalServer(o: {
           const operation = { kind: 'engine', request: job.request } as const
           const envelope = authorizeEnvelope(raw, operation, session.keyDigest!, job.issuedAt)
           if (!consume([envelope])) throw changed()
-          try { return await exchange(operation, envelope, job.expiresAt, stillActive) }
+          const canSend = () => stillActive() && (job.request.method === 'GET' || personalWritesEnabled())
+          if (!canSend()) throw Object.assign(new Error('Personal Testnet trading is paused or review ended'), { name: 'ExchangeRejected' })
+          try { return await exchange(operation, envelope, job.expiresAt, canSend) }
           catch (error) {
             if (error instanceof PersonalRequestNotSent || error instanceof PersonalBybitError && ![10000,10014,10016,110072,110079].includes(error.code)) {
               throw Object.assign(new Error(error.message), { name: 'ExchangeRejected' })
@@ -502,13 +506,14 @@ export function createPersonalServer(o: {
     if (!check || !review || check.keyDigest !== keyDigest || (review.rule && !liveRule(review, tokenDigest))) throw changed()
     const deadline = Math.min(check.at + PERSONAL_FRESH_MS, review.expiresAt)
     if (deadline <= clock()) throw changed()
+    if (!personalWritesEnabled()) throw new HttpError(409, 'Personal Testnet trading is paused')
     const env = authorizeEnvelope(raw, operation, keyDigest, check.at)
     const submitting = store.transaction(() => {
       if (!consume([env])) throw changed()
       return save(e, { status: 'SUBMITTING' })
     })
     fresh.delete(p.id)
-    return dispatch(p, submitting, () => exchange(operation, env, deadline, () => journal.session(tokenDigest)?.keyDigest === keyDigest && (!review.rule || !!liveRule(review, tokenDigest))))
+    return dispatch(p, submitting, () => exchange(operation, env, deadline, () => personalWritesEnabled() && journal.session(tokenDigest)?.keyDigest === keyDigest && (!review.rule || !!liveRule(review, tokenDigest))))
   }
 
   function disarm(owner: string) {
