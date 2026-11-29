@@ -73,6 +73,7 @@ body{font-family:Manrope,system-ui,-apple-system,"Segoe UI",Arial,sans-serif}
 .sl .tilt-face img{position:absolute;inset:0;width:100%;height:100%;max-width:none;object-fit:cover;object-position:top;pointer-events:none;transform-origin:center}
 .sl .position-screens .tilt-card,.sl .cards.voice .tilt-card{aspect-ratio:2/1}
 .sl.fx .cards.landed .tilt-card{opacity:1;animation:none;transition:none}
+.sl.fx .cards.landed .tilt-card:hover{transform:none}
 .sl .cards .tilt-card.is-tilting{z-index:3}
 @media (max-width:760px){.sl .cards{max-width:340px}.sl .cards::before{inset:-8px -8px 24px;border-radius:20px}.sl .position-screens .tilt-card{aspect-ratio:1152/490}.sl.fx .cards.landed .tilt-card{transition:translate .46s cubic-bezier(.2,.9,.3,1.15),scale .46s cubic-bezier(.2,.9,.3,1.15)}}
 @media (min-width:761px){.sl .cards:not(.one){grid-template-columns:minmax(0,1fr);gap:18px}.sl .cards .c1{width:84%}.sl .cards .c2{width:84%;justify-self:end;margin:0}}
@@ -337,7 +338,7 @@ body{font-family:Manrope,system-ui,-apple-system,"Segoe UI",Arial,sans-serif}
 <section class="end" id="get">
   <div class="wrap">
     <img class="ic" src="img/app-icon.svg" alt="">
-    <h2>Switch on your first shortcut.<br><em>It takes a minute.</em></h2>
+    <h2>Switch on your first shortcut.<em>It takes a minute.</em></h2>
     <p>Pick a template, tap Add, then switch it on. Confirm each proposed trade on your glasses.</p>
     <div class="cta-slot" data-cta="end"><div class="inline-flex flex-col gap-3 mx-auto"><a href="sandbox/" class="btn-shine group inline-flex items-center gap-3 rounded-full bg-ink px-7 py-3.5 text-base font-semibold text-white shadow-soft transition-all hover:bg-[#000000] hover:shadow-strong active:scale-[0.98]"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>Try in browser</a></div></div>
   </div>
