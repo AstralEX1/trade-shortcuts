@@ -71,6 +71,7 @@ export interface View {
   focus?: number
   /** Detail of the focused position is open */
   detail?: boolean
+  readOnlyDetail?: boolean
   quiet?: boolean
   positionsOpen?: boolean
   /** The server answered 401, so the phone page still needs the token */
@@ -258,9 +259,6 @@ const problemLine = (s: ServerState | null, v: View) =>
   (v.offline ? 'No connection to your server · retrying' : '') || (!s ? 'Connecting…' : '') ||
   (s?.error ? (s.updatedAt ? `Bybit data stale since ${hhmm(s.updatedAt)} · retrying` : `Bybit: ${s.error}`) : '')
 
-const sourceName = (s: ServerState | null) =>
-  s?.source === 'Demo data' || s?.source === 'Bybit demo' ? 'Bybit Demo' : s?.source || 'Bybit'
-
 function quiet(s: ServerState | null, v: View): Screen {
   const toast = v.offline || v.needToken ? null : s?.toast
   const status = v.voice || toast || ''
@@ -279,8 +277,7 @@ function main(s: ServerState | null, v: View): Screen {
   const focus = clampFocus(v.focus, n)
   const override = v.voice || problemLine(s, v)
   const problem = override || s?.toast || pauseLine(s, pausedMin)
-  const source = sourceName(s)
-  const head = problem || `${source} · ${n ? `${n} position${n === 1 ? '' : 's'}` : 'no open positions'}`
+  const head = problem || (n ? '' : 'No open positions')
   const text: Record<string, string> = { top: top(head, v.now), name: '', cur: '', price: '', loss: '', gain: '', flag: '', hint: '' }
   // A pause is a state you chose, not news: it stays at ordinary brightness for its 15 minutes.
   const tone: Record<string, number> = { ...TONE, top: problem && problem !== pauseLine(s, pausedMin) ? 4 : 3 }
@@ -341,7 +338,7 @@ function detail(p: Position, at: number, total: number, v: View): Screen {
   const liq = p.liqPrice > 0 ? `liq ${away(p.liqPrice, p.markPrice, dp)}` : ''
   const table = [stop, liq].filter(Boolean).join(' · ')
   const width = INNER_PX.hint - (total > 1 && !v.voice ? 60 : 0)
-  const gesture = [total > 1 && v.hints ? 'swipe: next position' : '', 'tap: close', 'double tap: back'].filter(Boolean).join(' · ')
+  const gesture = [total > 1 && v.hints ? 'swipe: next position' : '', v.readOnlyDetail ? '' : 'tap: close', 'double tap: back'].filter(Boolean).join(' · ')
   const hint = fit(v.voice || gesture, width)
   const place = total > 1 && !v.voice ? `${at + 1}/${total}` : ''
   return {
@@ -362,13 +359,16 @@ const TAP: Record<Choice, string> = { dismiss: 'tap: dismiss', confirm: 'tap: co
 export function personalScreen(o: {
   review: PersonalReview | null; cursor: View['cursor']; status: string; mode?: 'personal' | 'demo' | null; demoWritable?: boolean; voice?: string
   result?: { review: PersonalReview; receipt?: PersonalReceipt; busy: boolean; status: string }
-  demoState?: ServerState | null; focus?: number
+  demoState?: ServerState | null; focus?: number; detail?: boolean; now?: number
 }): Screen {
   if (o.result) return personalResult(o.result, o.cursor)
   if (o.mode === 'demo' && !o.review && o.demoState) {
-    const sc = main({ ...o.demoState, source: 'Shared Testnet', toast: null, toastAlertId: undefined }, { focus: o.focus })
-    return { ...sc, key: 'demo-positions', text: { ...sc.text,
-      hint: fit(o.demoWritable ? 'Review BTC close on phone' : 'Read-only positions', INNER_PX.hint) } }
+    const state = { ...o.demoState, toast: null, toastAlertId: undefined }
+    const view = { focus: o.focus, hints: true, now: o.now, voice: o.voice, readOnlyDetail: true }
+    const ranked = rankPositions(state.positions)
+    const at = clampFocus(o.focus, ranked.length)
+    if (o.detail && !state.error && ranked[at]) return { ...detail(ranked[at], at, ranked.length, view), key: 'demo-detail' }
+    return { ...main(state, view), key: 'demo-positions' }
   }
   const card = o.review
   if (!card) {
@@ -597,5 +597,5 @@ export function previewText(sc: Screen): string {
   cols[0] = cols[0].map((l, i) => cur[i] || l)
   for (let i = cols[0].length; i < cur.length; i++) cols[0][i] = cur[i]
   const rows = cols[0].map((_, i) => cols.map(c => (c[i] ?? '').trim()).filter(Boolean).join('  ')).filter(Boolean)
-  return [t.top.replace(/ {2,}/, '   '), ...rows, ...(t.hint ? ['', t.hint] : [])].join('\n')
+  return [...(t.top ? [t.top.replace(/ {2,}/, '   ')] : []), ...rows, ...(t.hint ? ['', t.hint] : [])].join('\n')
 }
