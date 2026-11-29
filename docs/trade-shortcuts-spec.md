@@ -97,7 +97,7 @@ The phone opens a named template in a new editor. Its scenario name becomes the 
 
 ### 5.11 History
 
-Rows are grouped by local day and show the action, time, target, reason and most recent status from the server. Open a row for the trigger, proposed terms, execution outcome and exchange readback when recorded. History loads 50 rows by default and fetches the next page as the end comes into view. The banner opens its exact alert. While History is open, the app refreshes statuses in place and keeps expanded rows open.
+Rows are grouped by local day and show the action, time, target and a short status. Tap anywhere on a row to reveal the trigger, proposed terms, full outcome and exchange readback when recorded. History loads 50 rows by default and fetches the next page as the end comes into view. The banner opens its exact alert. While History is open, the app refreshes statuses in place and keeps expanded rows open.
 
 ### 5.12 Settings
 
