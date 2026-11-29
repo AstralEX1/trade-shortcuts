@@ -8,6 +8,9 @@ import type { PersonalPosition } from '../../shared/personal-wire.ts'
 test('Demo closes only a confirmed fresh capped position and keeps the cooldown across guest sessions', async t => {
   let now = 1_800_000_000_000
   let writes = 0
+  let loseAcknowledgement = false
+  let evidenceAvailable = true
+  let evidenceReads = 0
   let orderLinkId = ''
   let position: PersonalPosition = { symbol: 'BTCUSDT', side: 'Buy', qty: '0.004', positionIdx: 0, epoch: '17',
     markPrice: '50000', qtyStep: '0.001', minQty: '0.001', maxQty: '1', minNotional: '5' }
@@ -23,9 +26,14 @@ test('Demo closes only a confirmed fresh capped position and keeps the cooldown 
         assert.equal(review.snapshot.position.qty, '0.004')
         orderLinkId = review.orderLinkId
         writes++
+        if (loseAcknowledgement) throw new Error('Fixture: response lost after dispatch')
         return { orderId: 'fixture-order', orderLinkId }
       },
-      async orderEvidence() {
+      async orderEvidence(accountId, reference) {
+        assert.equal(accountId, 'testnet:12345')
+        assert.equal(reference, orderLinkId)
+        evidenceReads++
+        if (!evidenceAvailable) return []
         return [{ category: 'linear', list: [{ orderId: 'fixture-order', orderLinkId, symbol: 'BTCUSDT', side: 'Sell',
           positionIdx: 0, qty: '0.004', orderType: 'Market', reduceOnly: true, orderStatus: 'Filled', cumExecQty: '0.004', avgPrice: '49900' }] }]
       },
@@ -79,6 +87,32 @@ test('Demo closes only a confirmed fresh capped position and keeps the cooldown 
   position = { ...position, qty: '0.02' }
   await request('demo-review', {}, b, 422)
   assert.equal(writes, 1)
+
+  position = { ...position, qty: '0.004', epoch: '19' }
+  loseAcknowledgement = true
+  evidenceAvailable = false
+  const interrupted = (await request('demo-review', {}, b)).review
+  assert.equal((await request('demo-confirm', { proposalId: interrupted.id }, b)).receipt.status, 'UNKNOWN')
+  const c = await enter()
+  const earlierReads = evidenceReads
+  await request('demo-review', {}, c, 409)
+  assert.equal(evidenceReads, earlierReads)
+  await request('disconnect', {}, b)
+  await request('demo-review', {}, c, 409)
+  await request('demo-review', {}, c, 409)
+  assert.equal(evidenceReads, earlierReads + 1)
+  assert.equal(writes, 2)
+  assert.deepEqual((await request('history', undefined, c)).history, [])
+  await request('demo-reconcile', { proposalId: interrupted.id }, c, 404)
+  now += 60_000
+  evidenceAvailable = true
+  position = { ...position, epoch: '20' }
+  const recovered = (await request('demo-review', {}, c)).review
+  assert.notEqual(recovered.orderLinkId, interrupted.orderLinkId)
+  assert.equal(recovered.snapshot.position.epoch, '20')
+  assert.deepEqual((await request('history', undefined, c)).history, [])
+  assert.equal(store.executionByProposal(interrupted.id)?.status, 'FILLED')
+  assert.equal(writes, 2)
 })
 
 test('two Demo owners read one account cycle and a partial read pauses their private state', async t => {
