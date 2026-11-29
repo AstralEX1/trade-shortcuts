@@ -457,17 +457,17 @@ test('result: cancelled remainder stays visible when the final position receipt 
   assert.equal(before.layout, 'alert')
   assert.equal(before.text.who, 'Remainder cancelled')
   assert.equal(before.text.why, 'Filled 0.015 of 0.025 BTC · avg 61,000')
-  assert.deepEqual(before.choices, ['close'])
+  assert.deepEqual(before.choices, [])
   const after = result({ execution: { ...partial, receipt: '0.05 → 0.035 BTC' } })
   assert.equal(after.layout, before.layout)
   assert.equal(after.key, before.key)
   assert.equal(after.text.who, 'Remainder cancelled')
   assert.equal(after.text.why, before.text.why)
-  assert.equal(after.text.opt2, '0.05 → 0.035 BTC')
-  assert.deepEqual(after.choices, ['close'])
+  assert.equal(after.text.opt1, '0.05 → 0.035 BTC')
+  assert.deepEqual(after.choices, [])
 })
 
-test('result: the exchange status, then OK', () => {
+test('result: the exchange status requires no extra confirmation', () => {
   const cases: [Partial<Outcome>, string, string][] = [
     [{ execution: exec('FILLED', { filledQty: 0.025, avgPrice: 61180 }) }, 'check', 'Closed 0.025 BTC · avg 61,180'],
     [{ execution: exec('FILLED', { terms: OPEN, filledQty: 0.0055, avgPrice: 90100 }) }, 'check', 'Filled 0.0055 BTC · avg 90,100'],
@@ -487,13 +487,13 @@ test('result: the exchange status, then OK', () => {
     const framedLines = sc.layout === 'review' ? [sc.text.ask, sc.text.terms.split('\n')[0]] : [sc.text.who, sc.text.why]
     assert.deepEqual(framedLines, ['BTC long', why])
     assert.equal(sc.icon, icon, why)
-    assert.equal(sc.text.opt1, '> OK')
-    assert.deepEqual(sc.choices, ['close'])
-    assert.equal(sc.text.hint, 'tap: OK')
+    assert.ok(!sc.text.opt1.startsWith('>'))
+    assert.deepEqual(sc.choices, [])
+    assert.ok(!sc.text.hint.includes('tap: OK'))
     assert.equal(sc.card, null) // a tap on a result answers no proposal
   }
   const rejected = result({ execution: exec('REJECTED', { message: 'below 0.001 BTC' }) })
-  assert.deepEqual([rejected.layout, rejected.text.why, rejected.text.opt2], ['alert', 'Rejected by Bybit', 'below 0.001 BTC'])
+  assert.deepEqual([rejected.layout, rejected.text.why, rejected.text.opt1], ['alert', 'Rejected by Bybit', 'below 0.001 BTC'])
 })
 
 test('an expired card stays up only while nothing newer is waiting', () => {
@@ -504,16 +504,16 @@ test('an expired card stays up only while nothing newer is waiting', () => {
   assert.equal(keepExpired(was, null, 999, 0, ''), false)
 })
 
-test('result: Expired, nothing sent, and Dismiss is the only choice', () => {
+test('result: Expired, nothing sent, no confirmation required', () => {
   const sc = result({ expired: true })
   assert.equal(sc.text.why, 'Expired · nothing sent')
   assert.equal(sc.icon, 'hourglass')
-  assert.deepEqual([sc.text.opt1, sc.text.opt2], ['> Dismiss', ''])
-  assert.deepEqual(sc.choices, ['close'])
-  assert.equal(sc.text.hint, 'tap: dismiss')
+  assert.deepEqual([sc.text.opt1, sc.text.opt2], ['', ''])
+  assert.deepEqual(sc.choices, [])
+  assert.equal(sc.text.hint, '')
 })
 
-test('result: stays on the same page as its alert, so the lens only updates text; `>` falls back to the one choice', () => {
+test('result: stays on the same page as its alert without a selectable choice', () => {
   const alert = alertOf()
   const sc = screen(st({ card: card(), pending: 1 }), { outcome: { card: card(), execution: exec('FILLED', { filledQty: 0.025, avgPrice: 61180 }) }, cursor: { key: alert.key, at: 1 } })
   assert.equal(sc.key, alert.key)
@@ -524,17 +524,17 @@ test('result: the receipt appears below the unchanged frame without becoming a c
   const filled = { filledQty: 0.025, avgPrice: 61180 }
   const sc = result({ execution: exec('FILLED', { ...filled, receipt: '0.05 → 0.025 BTC · liq 2.5% → 4.1%' }) })
   assert.deepEqual([sc.layout, sc.text.who, sc.text.why], ['alert', 'BTC long', 'Closed 0.025 BTC · avg 61,180'])
-  assert.deepEqual([sc.text.opt1, sc.text.opt2], ['> OK', '0.05 → 0.025 BTC · liq 2.5% → 4.1%'])
-  assert.equal(sc.tone.opt2, 2)
-  assert.deepEqual(sc.choices, ['close']) // a line, not a second choice
-  assert.equal(sc.key, result({ execution: exec('FILLED', filled) }).key) // same key: the cursor stays on OK
+  assert.deepEqual([sc.text.opt1, sc.text.opt2], ['0.05 → 0.025 BTC · liq 2.5% → 4.1%', ''])
+  assert.equal(sc.tone.opt1, 2)
+  assert.deepEqual(sc.choices, [])
+  assert.equal(sc.key, result({ execution: exec('FILLED', filled) }).key) // same key: the frame stays unchanged
   assert.equal(result({ execution: exec('FILLED', filled) }).layout, 'alert')
   assert.equal(result({ execution: exec('SUBMITTING', { receipt: 'x' }) }).text.opt2, '') // Sent has no row at all
   const long = result({ execution: exec('FILLED', { ...filled, receipt: `123,456,789 → 0 1000PEPE${'X'.repeat(60)} · position closed` }) })
-  assert.ok(getTextWidth(long.text.opt2) <= INNER_PX.opt2)
+  assert.ok(getTextWidth(long.text.opt1) <= INNER_PX.opt1)
 })
 
-test('result: holds the lens over the next alert until OK, and the next alert waits', () => {
+test('result: holds the lens temporarily over the next alert', () => {
   assert.equal(result({ execution: exec('FILLED', { filledQty: 0.025, avgPrice: 61180 }) }).text.why, 'Closed 0.025 BTC · avg 61,180')
   assert.equal(screen(st(), { outcome: { card: card() }, offline: true }).layout, 'main') // offline: nothing to answer
 })

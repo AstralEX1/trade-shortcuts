@@ -20,7 +20,7 @@ Already cloned? Run `npm run demo -- --qr` in your checkout. The command install
 
 **2. Scan and try a paper trade**
 
-In the **Even Realities** app, open **Even Hub → Developer section → Scan QR** and scan the terminal QR. Keep the Even app and terminal open. When the **BTC long** liquidation alert appears, swipe down from **Dismiss** to **Close 50%**, then tap. The lens should show **Closed 0.025 BTC**, and the fill should appear in **History** on the phone.
+In the **Even Realities** app, open **Even Hub → Developer section → Scan QR** and scan the terminal QR. Keep the Even app and terminal open. When the **BTC long** liquidation alert appears, swipe down from **Dismiss** to **Close 50%**, then tap. The lens should show **Closed 0.025 BTC** in the same frame, then return automatically without another tap. The fill should appear in **History** on the phone.
 
 The alert first appears about 30 seconds after the demo starts and can reopen while the condition holds. Press **Ctrl+C** to stop. Run `npm run demo -- --qr` again for a fresh account.
 

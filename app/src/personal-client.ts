@@ -51,7 +51,7 @@ export function createPersonalClient(o: {
   let lastSignedAt = 0
   const state = {
     monitoringPaused: false, balance: null as PersonalBalance | null, snapshot: null as PersonalSnapshot | null, review: null as PersonalReview | null,
-    history: [] as PersonalReceipt[], lastProposalId: '', message: '', busy: false, clockOffsetMs: null as number | null,
+    history: [] as PersonalReceipt[], resultReview: null as PersonalReview | null, lastProposalId: '', message: '', busy: false, clockOffsetMs: null as number | null,
     mode: null as HybridMode | null, relayIp: '', replaceNeeded: false, voiceAvailable: false,
   }
   const update = (patch: Partial<typeof state>) => { Object.assign(state, patch); o.changed() }
@@ -59,6 +59,7 @@ export function createPersonalClient(o: {
   const call = <T>(route: string, token: string, body?: object) => o.request(route, token, body) as Promise<T>
   const publishSession = (c: Connection | null) => {
     state.voiceAvailable = c?.voice === true
+    state.resultReview = null
     o.sessionChanged?.(c ? { mode: c.mode, token: c.token } : null)
   }
   const attempt = () => {
@@ -376,7 +377,7 @@ export function createPersonalClient(o: {
       }
       if ((c.mode === 'personal' && (!c.key || !c.apiKey)) || !attempt()) return
       const mark = ++generation
-      update({ review: null, lastProposalId: '' })
+      update({ review: null, resultReview: null, lastProposalId: '' })
       try {
         let review: PersonalReview
         if (c.mode === 'demo') {
@@ -416,7 +417,7 @@ export function createPersonalClient(o: {
       if (!attempt()) return
       const mark = generation
       const body = { proposalId: displayed.id }
-      update({ lastProposalId: displayed.id })
+      update({ lastProposalId: displayed.id, resultReview: choice === 'confirm' ? displayed : null })
       let step = 'before-submit'
       try {
         if (choice === 'dismiss') {
@@ -453,6 +454,7 @@ export function createPersonalClient(o: {
         done()
       }
     },
+    closeReviewResult() { update({ resultReview: null }) },
     async checkHistory() {
       const c = connection
       if (c?.fullEngine) return
@@ -472,7 +474,7 @@ export function createPersonalClient(o: {
       const c = connection
       if (!c || c.mode !== 'personal' || !c.key || !c.apiKey || !o.foreground() || !PERSONAL_ORDER_REF.test(orderLinkId) || !attempt()) return
       const mark = ++generation
-      update({ review: null, lastProposalId: '' })
+      update({ review: null, resultReview: null, lastProposalId: '' })
       try {
         const ticket = await challenge<PersonalTicket>('recover-ticket', c.token, { orderLinkId })
         if (!foreground(mark)) return

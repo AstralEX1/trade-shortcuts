@@ -95,6 +95,8 @@ let shownChoices = ''
 /** After the user said Yes in the exit dialogue: nothing more goes to the lens until it comes back. */
 let quit = false
 let outcome: Outcome | null = null
+let resultDeadline: { key: string; until: number } | null = null
+let boundedDeadline: { key: string; until: number } | null = null
 let execId = ''
 let review = ''
 /** An Open's size, picked on its size page; the leverage page comes next */
@@ -228,7 +230,7 @@ const personal = personalMode ? createPersonalClient({
   foreground: () => personalHostVisible && exiting === 'none' && personalWindowVisible && !document.hidden && !quit,
   sessionChanged: session => {
     void interruptVoice(); voiceAskedKey='';
-    state=null;outcome=null;execId='';review='';pick=undefined;hide='';cursor={key:'',at:0};detailOpen=false;positionsOpen=false
+    state=null;outcome=null;resultDeadline=null;boundedDeadline=null;execId='';review='';pick=undefined;hide='';cursor={key:'',at:0};detailOpen=false;positionsOpen=false
     if(session) api.setOwnerSession(api.DEFAULT_SERVER,session.token); else api.clearOwnerSession()
   },
   changed: () => { updatePersonalPhone(); void draw() },
@@ -236,9 +238,10 @@ const personal = personalMode ? createPersonalClient({
 const fullPersonal = () => personal?.state.snapshot?.fullEngine === true
 const current = () => {
   if (personal && !fullPersonal()) {
-    const { review, snapshot, history, busy, message, lastProposalId, monitoringPaused } = personal.state
+    const { review, snapshot, history, busy, message, lastProposalId, monitoringPaused, resultReview } = personal.state
     const receipt = history.find(row => row.proposalId === lastProposalId)
     return personalScreen({ review, cursor, mode: personal.state.mode, demoWritable: snapshot?.canTrade,
+      result: resultReview ? { review: resultReview, receipt, busy, status: message } : undefined,
       status: busy ? 'Checking Testnet…' : receipt ? personalStatus(receipt) : monitoringPaused ? 'Private monitoring paused' : message, voice: voiceText() })
   }
   return screen(state, {
@@ -477,9 +480,15 @@ async function poll(force = false) {
       o.lost = false
       execId = execution.id
       if (DONE.includes(o.execution.status)) doneAt ||= Date.now()
-      if (settled(o) && DONE.includes(o.execution.status)) setTimeout(() => { if (outcome === o) void closeOutcome() }, NOTE_MS) // back to Main in 5 s
+
     } catch { /* the next poll asks again */ }
     finally { trackingExecution = false }
+  }
+  if (o && outcome === o && !o.expired && (o.execution || o.message !== undefined || o.lost || execId)) {
+    const final = o.message !== undefined || settled(o)
+    const key = JSON.stringify([o.card.id, o.message, o.lost, o.execution?.status, o.execution?.filledQty, o.execution?.receipt, final])
+    if (resultDeadline?.key !== key) resultDeadline = { key, until: Date.now() + (final ? NOTE_MS : 20_000) }
+    if (Date.now() >= resultDeadline.until) { await closeOutcome(); return }
   }
   // Its position closed: Detail goes back to Main, never on to the next coin.
   if (detailOpen && state && !state.positions.some(p => posKey(p) === focusKey)) detailOpen = false
@@ -776,12 +785,17 @@ async function onPersonalEvent(event: HubEvent) {
         lastSwipe=Date.now();cursor={key:sc.key,at:Math.max(0,Math.min(sc.choices.length-1,sc.at+swipe))};return draw()
       }
       if (is(OsEventTypeList.DOUBLE_CLICK_EVENT)) {
+        if (outcome && !sc.choices.length) return closeOutcome()
         if (sc.layout==='review' && sc.card) { review='';pick=undefined;cursor={key:'',at:0};return draw() }
         return act(sc,0)
       }
       if (is(OsEventTypeList.CLICK_EVENT) && Object.entries(boxText(sc)).every(([key,value])=>shown[key]===value)) return act(sc,sc.at)
       return
     }
+  }
+  if (personal.state.resultReview) {
+    if (is(OsEventTypeList.DOUBLE_CLICK_EVENT)) personal.closeReviewResult()
+    return
   }
   const card = personal.state.review
   if (is(OsEventTypeList.DOUBLE_CLICK_EVENT)) {
@@ -967,6 +981,8 @@ async function pickChoice(sc: Screen, card: Proposal, i: number) {
 }
 
 function closeOutcome() {
+  if (outcome && state?.card?.id === outcome.card.id) hide = outcome.card.id
+  resultDeadline = null
   outcome = null
   execId = ''
   doneAt = 0
@@ -990,6 +1006,7 @@ async function confirmCard(card: Proposal, voiceAttempt?: number) {
   const originLayout = current().layout === 'review' ? 'review' : 'alert'
   const o: Outcome = { card, originLayout } // Sent, until the server answers
   outcome = o
+  resultDeadline = null
   execId = ''
   doneAt = 0
   review = ''
@@ -1118,7 +1135,14 @@ if (import.meta.env.MODE === 'personal-direct') {
   void startGlasses()
   setInterval(() => {
     if (fullPersonal()) { if (personalHostVisible && personalWindowVisible && !document.hidden && !quit) { void poll(); void draw() }; return }
-    if (personal.state.review && personal.state.review.expiresAt <= personal.serverNow()) personal.invalidate()
+    if (personal.state.review && !personal.state.busy && personal.state.review.expiresAt <= personal.serverNow()) personal.invalidate()
+    const { resultReview, history, busy, message } = personal.state
+    if (resultReview && !busy) {
+      const receipt = history.find(row => row.proposalId === resultReview.id)
+      const key = JSON.stringify([resultReview.id, receipt?.status, receipt?.terminal, receipt?.filledQty, receipt?.detail, message])
+      if (boundedDeadline?.key !== key) boundedDeadline = { key, until: Date.now() + (receipt?.terminal ? NOTE_MS : 20_000) }
+      if (Date.now() >= boundedDeadline.until) { boundedDeadline = null; personal.closeReviewResult() }
+    } else boundedDeadline = null
     if (personalHostVisible && !document.hidden && !quit) void draw()
   }, POLL_MS)
   setInterval(() => void personal.pollAccount(), 2000)
