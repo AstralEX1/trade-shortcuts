@@ -77,6 +77,7 @@ export function mountPersonalPhone(root: HTMLElement, client: ReturnType<typeof 
     h('h2', { class: 'group-label' }, 'Testnet executions'), history, h('div', { class: 'row' }, refresh))
   historyRoot.append(executionPanel)
   let ready = false
+  let shownHistory: typeof client.state.history | undefined
   const render = () => {
     const { snapshot, balance, message: text, history: rows, busy, clockOffsetMs, mode, relayIp, monitoringPaused } = client.state
     connect.disabled = !ready || busy
@@ -109,10 +110,14 @@ export function mountPersonalPhone(root: HTMLElement, client: ReturnType<typeof 
     guidance.textContent = outsideLimit ? 'Position is outside the pilot close limits.' : mode === 'personal'
       ? 'Shortcuts support liquidation distance → Close 100% on G2.' : relayIp ? `Use relay IP for the Testnet key allowlist: ${relayIp}` : ''
     clock.textContent = clockOffsetMs === null ? '' : `Relay clock offset estimate ${clockOffsetMs} ms`
-    history.replaceChildren(...(rows.length ? rows.map(r => h('div', { class: 'row' }, h('div', {},
-      h('strong', {}, personalStatus(r)),
-      h('p', { class: 'footnote' }, [r.orderLinkId, r.orderId, new Date(r.updatedAt).toLocaleTimeString(), r.detail].filter(Boolean).join(' · ')),
-    ))) : [h('div', { class: 'row' }, 'No receipts in this session')]))
+    if (shownHistory !== rows) {
+      shownHistory = rows
+      history.replaceChildren(...(rows.length ? rows.map(r => h('div', { class: 'row' }, h('div', {},
+        h('strong', {}, personalStatus(r)),
+        h('details', { class: 'footnote' }, h('summary', {}, 'Order details'),
+          h('p', {}, [r.orderLinkId, r.orderId, new Date(r.updatedAt).toLocaleTimeString(), r.detail].filter(Boolean).join(' · '))),
+      ))) : [h('div', { class: 'row' }, 'No receipts in this session')]))
+    }
   }
   void diagnostics().then(ok => {
     ready = ok

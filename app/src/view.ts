@@ -362,7 +362,7 @@ export function personalScreen(o: {
   review: PersonalReview | null; cursor: View['cursor']; account?: string; status: string; mode?: 'personal' | 'demo' | null; demoWritable?: boolean
 }): Screen {
   if (o.mode === 'demo' && !o.review) return {
-    layout: 'quiet', key: 'demo', text: { top: 'Shared Testnet account',
+    layout: 'quiet', key: 'demo', text: { top: 'Demo',
       risk: o.demoWritable ? fit(o.status || 'Open a review on your phone', INNER_PX.risk) : 'Read-only preview' },
     tone: { ...TONE }, icon: '', choices: [], at: 0, card: null,
   }
@@ -374,11 +374,10 @@ export function personalScreen(o: {
   }
   const p = card.snapshot.position
   return framed({
-    layout: 'review', key: 'personal:' + card.id, card: null, icon: 'check',
-    head: { ask: `Close ${p.qty} ${p.symbol} ${sideWord(p.side)}?`,
-      terms: `${o.mode === 'demo' ? 'Shared Testnet · slot 0' : 'Testnet ' + card.snapshot.account + ' · one-way (slot 0)'}\nMarket · reduce-only · ${PERSONAL_SLIPPAGE}% tolerance${card.rule ? `\n${lensWhy(card.rule.reason)}` : ''}` },
-    labels: ['Dismiss', `${p.side === 'Buy' ? 'Sell' : 'Buy'} ${p.qty} BTC · confirm`], choices: ['dismiss', 'confirm'],
-    hint: at => `swipe: choose · ${TAP[at ? 'confirm' : 'dismiss']}`,
+    layout: 'alert', key: 'personal:' + card.id, card: null, icon: card.rule ? REASON_ICON.NEAR_LIQUIDATION : 'exit',
+    head: { who: `${coin(p.symbol)} ${sideWord(p.side)}`, why: card.rule ? lensWhy(card.rule.reason) : 'Market close', queue: '' },
+    labels: ['Dismiss', `Close 100% · ${p.qty} ${coin(p.symbol)}`], choices: ['dismiss', 'confirm'],
+    hint: at => at ? `${TAP.confirm} · market · max ${PERSONAL_SLIPPAGE}% worse price` : `swipe: choose · ${TAP.dismiss}`,
   }, { cursor: o.cursor })
 }
 
