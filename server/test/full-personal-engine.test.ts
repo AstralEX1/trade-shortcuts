@@ -92,7 +92,7 @@ test('full Personal HTTP engine executes the original action catalog through loc
     switch(path){
      case '/v5/user/query-api':return ret({apiKey:KEY,userID:12345,readOnly:0,type:1,expiredAt:'1970-01-01T00:00:00Z',permissions:{ContractTrade:['Order','Position']}})
      case '/v5/account/info':return ret({unifiedMarginStatus:5,marginMode:'ISOLATED_MARGIN',isMasterTrader:false})
-     case '/v5/account/wallet-balance':return ret({list:[{accountType:'UNIFIED',totalEquity:String(exchange.equity),totalAvailableBalance:String(exchange.available)}]})
+     case '/v5/account/wallet-balance':return ret({list:[{accountType:'UNIFIED',totalEquity:'',totalAvailableBalance:'',coin:[{coin:'USDT',equity:String(exchange.equity),walletBalance:String(exchange.equity),totalPositionIM:'1500',totalOrderIM:'200',locked:'200',bonus:'100'}]}]})
      case '/v5/position/list':{
       const symbol=req.url.searchParams.get('symbol')
       const rows=exchange.list.filter(p=>!symbol||p.symbol===symbol).map(p=>({symbol:p.symbol,side:p.side,size:String(p.size),avgPrice:String(p.entryPrice),markPrice:String(p.markPrice),liqPrice:String(p.liqPrice),unrealisedPnl:String(p.unrealisedPnl),stopLoss:String(p.stopLoss),takeProfit:String(p.takeProfit),positionIM:String(p.positionIM),leverage:String(p.leverage),positionIdx:p.positionIdx,updatedTime:String(p.openedAt)}))
@@ -128,13 +128,13 @@ test('full Personal HTTP engine executes the original action catalog through loc
    return JSON.parse(text) as T
   }
   if(scenario.label==='manual close without local grant'){
+    for(const rule of await owner<{id:string;version:number;enabled:boolean;voicePhrase?:string}[]>('/shortcuts')) if(rule.enabled&&!rule.voicePhrase) await owner('/shortcuts/'+rule.id+'/pause',{version:rule.version})
     const state=await owner<ServerState>('/state?client=lens')
     assert.ok(state.positions.length)
     const manual=await owner<{ok:boolean;message:string}>('/command',{command:'close',position:{symbol:SYMBOL,positionIdx:0}})
     assert.equal(manual.ok,true,manual.message)
     const card=(await owner<ServerState>('/state?client=lens')).card!
     assert.ok(card)
-    // The command only raises a proposal. A raw owner API confirmation without a local grant may never write.
     assert.equal(writes.length,0)
     const done=await owner<{ok:boolean;message:string}>('/proposals/'+card.id+'/confirm',{idempotencyKey:'unauthorized'})
     assert.equal(done.ok,false,done.message)
