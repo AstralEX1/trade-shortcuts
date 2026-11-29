@@ -2,6 +2,13 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { PersonalReview } from '../../shared/personal-wire.ts'
 
+test('Personal G2 displays status without an account header', async () => {
+  const { personalScreen } = await import('../src/view.ts')
+  const screen = personalScreen({ review: null, mode: 'personal', cursor: undefined, status: 'Private monitoring paused' })
+  assert.equal(screen.text.top, '')
+  assert.match(screen.text.risk, /^Private monitoring paused/)
+})
+
 test('Personal and Demo G2 cards show the close terms and start on Dismiss', async () => {
   const { personalScreen, previewText } = await import('../src/view.ts')
   const snapshot = { account: '…2345', position: { symbol: 'BTCUSDT', qty: '0.004', side: 'Buy', positionIdx: 0 } } as PersonalReview['snapshot']

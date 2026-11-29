@@ -230,7 +230,7 @@ const current = () => {
   if (personal) {
     const { review, snapshot, history, busy, message, lastProposalId, monitoringPaused } = personal.state
     const receipt = history.find(row => row.proposalId === lastProposalId)
-    return personalScreen({ review, cursor, mode: personal.state.mode, account: snapshot?.account, demoWritable: snapshot?.canTrade,
+    return personalScreen({ review, cursor, mode: personal.state.mode, demoWritable: snapshot?.canTrade,
       status: busy ? 'Checking Testnet…' : receipt ? personalStatus(receipt) : monitoringPaused ? 'Private monitoring paused' : message })
   }
   return screen(state, {
