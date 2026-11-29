@@ -73,6 +73,10 @@ Demo owner routes use shared public market reads and account-scoped private snap
 - [ ] Repeat the checklist on both mobile platforms, including current Beta lock-screen and ring-only scenarios. The judge uses Try Demo from a fresh install without keys or settings, confirms a real Testnet order and compares History to Bybit. Record private evidence privately, publish only redacted counts/quantities and statuses by permission.
 - [ ] Gate release on verified behavior for supported actions, reviewed permissions, acceptable rate headroom and an operator response to stuck/unknown executions. Rehearse disable-writes, revoke the Demo key, expire sessions and roll back to a separate known-good store. Opening the pilot or publishing the package requires its own release decision.
 
+### Software completion before physical qualification
+
+Complete independent software checks before the installed-device trial. Run the Personal, Demo and background simulator rehearsals, full repository checks, the Hybrid package build and local HTTPS preflight. Record the exact commit and actual results. CI builds the paper and Hybrid packages using placeholder origins; neither proves installed signing or exchange reachability. Check remaining Personal data feeds and actions, pause/overload behavior, and visual consistency of the original phone and lens screens. See [Deployment](deployment.md#hybrid-lite-testnet-pilot).
+
 ### Release preflight
 
 - Run `node --test scripts/hybrid-https-demo.ts` with OpenSSL for the local HTTPS rehearsal. It creates a temporary loopback certificate and verifies that a client without the matching trust anchor is refused. It exercises Try Demo using a synthetic signer, including anonymous traffic, throttled polling, duplicate confirmation, lost acknowledgement and readback. The test proxy logs only request method, static route, status and duration. This does not qualify the hosted reverse proxy or mobile TLS.

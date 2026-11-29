@@ -12,7 +12,7 @@
 
 | Material | Link |
 | --- | --- |
-| Phone app | [Hosted phone interface](https://tradeshortcuts.xyz/phone/) · paper server token required |
+| Phone app | [Hosted phone interface](https://tradeshortcuts.xyz/phone/) · public paper-only backend; no token in fake-only public mode |
 | Interactive demo | [Paper BTC liquidation scenario](https://tradeshortcuts.xyz/sandbox/#liquidation) |
 | Physical G2 | [Beta installation and testing](judge-testing.md) |
 | Project site | [Trade Shortcuts](https://tradeshortcuts.xyz/) |

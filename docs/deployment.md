@@ -19,7 +19,17 @@ Set each unit's `WorkingDirectory` to its release directory and keep `server/dat
 
 Take a SQLite backup before starting the new service. Opening the DB versions legacy actions, withdraws pending proposals of those versions and pauses rules that need price-window review. Validate nginx with `nginx -t` before reloading it. After restarting both services, verify the hosted demo's `GET /api/state` succeeds without an `Authorization` header and reports fake data; verify the private testnet endpoint returns 401 without its token and the expected source with it. Voice must be off on the hosted demo. Exercise a pick and confirmation on the demo account. For rollback, stop the affected service and preserve the current DB before restoring the previous release and backup. Reconcile any orders submitted after the backup with the exchange before re-enabling trading.
 
-## Web and Even Hub
+## Hybrid Lite Testnet pilot
+
+The Hybrid relay is a separate, private service. Do not reuse the public fake API or the legacy server's journal, token or signing credentials. Deployment and exchange writes require approval; the steps below are a preflight, not evidence of a live Hybrid deployment.
+
+- Run one `npm run hybrid:server` process with Node 22.18+ under a dedicated service identity. It binds to `127.0.0.1` on `PERSONAL_PORT` (default 8789). Persist `server/data/hybrid-v2/` with restricted access; keep its journal and owner databases together. Use a protected service environment file for the operator's `DEMO_TESTNET_API_KEY`, `DEMO_TESTNET_API_SECRET` and verified `HYBRID_EGRESS_IP`. Personal secrets must never be configured on the server.
+- Terminate TLS at the approved separate HTTPS origin, proxy only to the loopback service, preserve authorization headers, apply source-IP admission limits and bounded bodies/timeouts, and exclude credentials, signatures and bodies from logs. Check the actual proxy configuration and certificate before admitting a tester.
+- Begin with `HYBRID_DEMO_TRADING=paused`. This blocks new Demo submissions while allowing readback and reconciliation; it is not a global Personal-write kill switch. Verify pause behavior and unresolved execution recovery on a disposable fixture before an approved rollout. For a full trading halt, stop new admissions/dispatch and preserve the journal, then reconcile every possibly sent order before resuming.
+- Take consistent SQLite backups using a supported backup mechanism or a quiesced service, including every owner database. Test restore in isolation. Never start two writers for the same exchange account, delete unresolved rows, or roll back to a stale journal without reconciling orders submitted since the backup.
+- Build the exact Hybrid package with `npm run pack -- --hybrid https://your-approved-relay.example /tmp/trade-shortcuts-hybrid.ehpk`; record its digest and confirm its single network permission. A placeholder build verifies packaging only. Follow the [release preflight](hybrid-lite-plan.md#release-preflight) and [judge rehearsal](judge-testing.md#hybrid-lite-testnet-rehearsal). Physical and authenticated Hybrid evidence remains required before release; Mainnet is out of scope.
+
+## Web and Even Hub (legacy/paper)
 
 1. From the clean export, build the hosted phone app for `/phone/` alongside the landing and sandbox.
    ```sh
