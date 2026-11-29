@@ -71,6 +71,12 @@ body{font-family:Manrope,system-ui,-apple-system,"Segoe UI",Arial,sans-serif}
 .sl .tilt-body{position:absolute;inset:0;transform-style:preserve-3d;border-radius:inherit;box-shadow:0 24px 48px rgba(26,22,18,.15);pointer-events:none}
 .sl .tilt-face{position:absolute;inset:0;overflow:hidden;border-radius:inherit;background:#151515;border:1px solid rgba(0,0,0,.25);isolation:isolate}
 .sl .tilt-face img{position:absolute;inset:0;width:100%;height:100%;max-width:none;object-fit:cover;object-position:top;pointer-events:none;transform-origin:center}
+.sl .tilt-face .tilt-bg{position:absolute;inset:-22px;background:#151515 url(img/scene-street.jpg) center/cover no-repeat;pointer-events:none;visibility:hidden}
+.sl .tilt-face[data-layered] .tilt-bg{visibility:visible}
+.sl .tilt-face[data-layered] .tilt-hud{object-fit:contain;object-position:center;width:86%;height:90%;inset:5% 7%;z-index:1}
+.sl .tilt-face .tilt-hud{visibility:hidden}
+.sl .tilt-face[data-layered] .tilt-hud{visibility:visible}
+.sl .tilt-face[data-layered] .tilt-original{visibility:hidden}
 .sl .position-screens .tilt-card,.sl .cards.voice .tilt-card{aspect-ratio:2/1}
 .sl.fx .cards.landed .tilt-card{opacity:1;animation:none;transition:none}
 .sl.fx .cards.landed .tilt-card:hover{transform:none}
@@ -206,7 +212,7 @@ body{font-family:Manrope,system-ui,-apple-system,"Segoe UI",Arial,sans-serif}
         <h2>Every open position. <em>In front of your eyes.</em></h2>
         <p>Main shows open positions, size, mark price, ROI and a warning near liquidation. Tap a position for its size and leverage, PnL, stop and liquidation distances, and the past hour of prices.</p>
       </div>
-      <div class="cards position-screens"><div class="tilt-card c1"><div class="tilt-body"><div class="tilt-face"><img src="img/cards/positions.jpg" alt="Main menu showing open BTC, ETH and SOL positions, their sizes, prices and returns" width="1152" height="576" loading="lazy" draggable="false"></div></div></div><div class="tilt-card c2"><div class="tilt-body"><div class="tilt-face"><img src="img/cards/position-detail.jpg" alt="BTC position detail showing size, leverage, PnL, liquidation distance and a price chart" width="1152" height="576" loading="lazy" draggable="false"></div></div></div></div>
+      <div class="cards position-screens"><div class="tilt-card c1"><div class="tilt-body"><div class="tilt-face"><div class="tilt-bg" aria-hidden="true"></div><img class="tilt-original" src="img/cards/positions.jpg" alt="Main menu showing open BTC, ETH and SOL positions, their sizes, prices and returns" width="1152" height="576" loading="lazy" draggable="false"><img class="tilt-hud" src="img/hud/positions.png" loading="lazy" alt="" aria-hidden="true" draggable="false"></div></div></div><div class="tilt-card c2"><div class="tilt-body"><div class="tilt-face"><div class="tilt-bg" aria-hidden="true"></div><img class="tilt-original" src="img/cards/position-detail.jpg" alt="BTC position detail showing size, leverage, PnL, liquidation distance and a price chart" width="1152" height="576" loading="lazy" draggable="false"><img class="tilt-hud" src="img/hud/position-detail.png" loading="lazy" alt="" aria-hidden="true" draggable="false"></div></div></div></div>
     </div>
   </section>
   <section class="fam">
@@ -217,7 +223,7 @@ body{font-family:Manrope,system-ui,-apple-system,"Segoe UI",Arial,sans-serif}
         <p>Leveraged positions close to liquidation, while there is still time to add margin or close half.</p>
         <div class="tpls" data-tpl="6"></div>
       </div>
-      <div class="cards"><div class="tilt-card c1"><div class="tilt-body"><div class="tilt-face"><img src="img/cards/liq.jpg" alt="Lens alert: BTC long, 3.2% to liquidation. Close 50%, 0.025 BTC" draggable="false"></div></div></div><div class="tilt-card c2"><div class="tilt-body"><div class="tilt-face"><img src="img/cards/loss.jpg" alt="Lens alert: BTC long, ROI minus 18.2%. Add 100 USDT margin" draggable="false"></div></div></div></div>
+      <div class="cards"><div class="tilt-card c1"><div class="tilt-body"><div class="tilt-face"><div class="tilt-bg" aria-hidden="true"></div><img class="tilt-original" src="img/cards/liq.jpg" alt="Lens alert: BTC long, 3.2% to liquidation. Close 50%, 0.025 BTC" draggable="false"><img class="tilt-hud" src="img/hud/liq.png" loading="lazy" alt="" aria-hidden="true" draggable="false"></div></div></div><div class="tilt-card c2"><div class="tilt-body"><div class="tilt-face"><div class="tilt-bg" aria-hidden="true"></div><img class="tilt-original" src="img/cards/loss.jpg" alt="Lens alert: BTC long, ROI minus 18.2%. Add 100 USDT margin" draggable="false"><img class="tilt-hud" src="img/hud/loss.png" loading="lazy" alt="" aria-hidden="true" draggable="false"></div></div></div></div>
     </div>
   </section>
   <section class="fam">
@@ -228,7 +234,7 @@ body{font-family:Manrope,system-ui,-apple-system,"Segoe UI",Arial,sans-serif}
         <p>Limit orders, take-profit and stop-loss on Bybit perps, partial fills and orders open too long included.</p>
         <div class="tpls" data-tpl="14,24"></div>
       </div>
-      <div class="cards"><div class="tilt-card c1"><div class="tilt-body"><div class="tilt-face"><img src="img/cards/filled.jpg" alt="Lens alert: SOL long order filled at 182.40. Set take profit at 191.52" draggable="false"></div></div></div><div class="tilt-card c2"><div class="tilt-body"><div class="tilt-face"><img src="img/cards/partial.jpg" alt="Lens alert: BTC buy order 0.010 of 0.025 filled. Cancel the rest" draggable="false"></div></div></div></div>
+      <div class="cards"><div class="tilt-card c1"><div class="tilt-body"><div class="tilt-face"><div class="tilt-bg" aria-hidden="true"></div><img class="tilt-original" src="img/cards/filled.jpg" alt="Lens alert: SOL long order filled at 182.40. Set take profit at 191.52" draggable="false"><img class="tilt-hud" src="img/hud/filled.png" loading="lazy" alt="" aria-hidden="true" draggable="false"></div></div></div><div class="tilt-card c2"><div class="tilt-body"><div class="tilt-face"><div class="tilt-bg" aria-hidden="true"></div><img class="tilt-original" src="img/cards/partial.jpg" alt="Lens alert: BTC buy order 0.010 of 0.025 filled. Cancel the rest" draggable="false"><img class="tilt-hud" data-hud-from="original" alt="" aria-hidden="true" draggable="false"></div></div></div></div>
     </div>
   </section>
   <section class="fam">
@@ -238,7 +244,7 @@ body{font-family:Manrope,system-ui,-apple-system,"Segoe UI",Arial,sans-serif}
         <p>See when price crosses your level, moves by your chosen percentage, volume spikes or a funding payment is coming up.</p>
         <div class="tpls" data-tpl="10,26,11,20"></div>
       </div>
-      <div class="cards"><div class="tilt-card c1"><div class="tilt-body"><div class="tilt-face"><img src="img/cards/pchange.jpg" alt="Lens alert: ETH long up 5.1% in 15 minutes. OK" draggable="false"></div></div></div><div class="tilt-card c2"><div class="tilt-body"><div class="tilt-face"><img src="img/cards/plevel.jpg" alt="Lens alert: BTC crossed above 90,000. OK" draggable="false"></div></div></div></div>
+      <div class="cards"><div class="tilt-card c1"><div class="tilt-body"><div class="tilt-face"><div class="tilt-bg" aria-hidden="true"></div><img class="tilt-original" src="img/cards/pchange.jpg" alt="Lens alert: ETH long up 5.1% in 15 minutes. OK" draggable="false"><img class="tilt-hud" data-hud-from="original" alt="" aria-hidden="true" draggable="false"></div></div></div><div class="tilt-card c2"><div class="tilt-body"><div class="tilt-face"><div class="tilt-bg" aria-hidden="true"></div><img class="tilt-original" src="img/cards/plevel.jpg" alt="Lens alert: BTC crossed above 90,000. OK" draggable="false"><img class="tilt-hud" src="img/hud/plevel.png" loading="lazy" alt="" aria-hidden="true" draggable="false"></div></div></div></div>
     </div>
   </section>
   <section class="fam">
@@ -249,7 +255,7 @@ body{font-family:Manrope,system-ui,-apple-system,"Segoe UI",Arial,sans-serif}
         <p>ROI above your line: move the stop to entry or take half off the table before the move gives it back.</p>
         <div class="tpls" data-tpl="1,2"></div>
       </div>
-      <div class="cards"><div class="tilt-card c1"><div class="tilt-body"><div class="tilt-face"><img src="img/cards/profit.jpg" alt="Lens alert: ETH short ROI plus 31.4%. Move stop to entry" draggable="false"></div></div></div><div class="tilt-card c2"><div class="tilt-body"><div class="tilt-face"><img src="img/cards/tp.jpg" alt="Lens alert: ETH short 0.8% to take profit. Close 50%" draggable="false"></div></div></div></div>
+      <div class="cards"><div class="tilt-card c1"><div class="tilt-body"><div class="tilt-face"><div class="tilt-bg" aria-hidden="true"></div><img class="tilt-original" src="img/cards/profit.jpg" alt="Lens alert: ETH short ROI plus 31.4%. Move stop to entry" draggable="false"><img class="tilt-hud" src="img/hud/profit.png" loading="lazy" alt="" aria-hidden="true" draggable="false"></div></div></div><div class="tilt-card c2"><div class="tilt-body"><div class="tilt-face"><div class="tilt-bg" aria-hidden="true"></div><img class="tilt-original" src="img/cards/tp.jpg" alt="Lens alert: ETH short 0.8% to take profit. Close 50%" draggable="false"><img class="tilt-hud" src="img/hud/tp.png" loading="lazy" alt="" aria-hidden="true" draggable="false"></div></div></div></div>
     </div>
   </section>
   <section class="fam">
@@ -259,7 +265,7 @@ body{font-family:Manrope,system-ui,-apple-system,"Segoe UI",Arial,sans-serif}
         <h2>A shortcut fires. <em>Say yes or no.</em></h2>
         <p>On an ordinary alert the microphone listens for 10 seconds. Yes is the trade on the card. No dismisses it.</p>
       </div>
-      <div class="cards voice"><div class="tilt-card c1"><div class="tilt-body"><div class="tilt-face"><img src="img/cards/yes-liq.jpg" alt="Liquidation shortcut: BTC long, 3.2% to liquidation. The lens is listening: say yes or no." width="1152" height="576" draggable="false"></div></div></div><div class="tilt-card c2"><div class="tilt-body"><div class="tilt-face"><img src="img/cards/yes-loss.jpg" alt="Loss shortcut: BTC long, ROI minus 18.2%. The lens is listening: say yes or no." width="1152" height="576" draggable="false"></div></div></div></div>
+      <div class="cards voice"><div class="tilt-card c1"><div class="tilt-body"><div class="tilt-face"><div class="tilt-bg" aria-hidden="true"></div><img class="tilt-original" src="img/cards/yes-liq.jpg" alt="Liquidation shortcut: BTC long, 3.2% to liquidation. The lens is listening: say yes or no." width="1152" height="576" draggable="false"><img class="tilt-hud" data-hud-from="original" alt="" aria-hidden="true" draggable="false"></div></div></div><div class="tilt-card c2"><div class="tilt-body"><div class="tilt-face"><div class="tilt-bg" aria-hidden="true"></div><img class="tilt-original" src="img/cards/yes-loss.jpg" alt="Loss shortcut: BTC long, ROI minus 18.2%. The lens is listening: say yes or no." width="1152" height="576" draggable="false"><img class="tilt-hud" data-hud-from="original" alt="" aria-hidden="true" draggable="false"></div></div></div></div>
     </div>
   </section>
 </div>
