@@ -109,7 +109,7 @@ With voice on, choose **Speak** and say “close” or “закрой” for th
 
 Trade Shortcuts is an **Even Hub Plugin**. The phone runs the plugin and interprets G2/R1 input. Trade Shortcuts Cloud watches the market and evaluates the trader’s rules. Only the trader can authorize a specific proposed action in the official plugin.
 
-**Local Testnet pilot.** Connect one Personal Testnet key, configure a liquidation-distance shortcut and review a capped BTCUSDT close on G2. Try Demo uses a shared Testnet account prepared by the operator. The browser demo uses paper positions. Physical G2/R1, installed iOS and Android, and authenticated exchange execution remain release checks. [Run the Hybrid pilot](docs/hybrid-lite-plan.md#run-the-hybrid-pilot-locally)
+**Local Testnet pilot.** Connect one Personal Testnet key, configure a liquidation-distance shortcut and review a capped BTCUSDT close on G2. Try Demo uses a shared Testnet account prepared by the operator. The browser demo uses paper positions. [Try Demo preparation](docs/judge-testing.md#hybrid-lite-testnet-rehearsal) covers one judge at a time. Physical G2/R1, installed iOS and Android, and authenticated exchange execution remain release checks. [Run the Hybrid pilot](docs/hybrid-lite-plan.md#run-the-hybrid-pilot-locally)
 
 ![Target architecture showing local Personal signing, the shared Demo signer and Cloud reconciliation](assets/hybrid-lite.svg)
 

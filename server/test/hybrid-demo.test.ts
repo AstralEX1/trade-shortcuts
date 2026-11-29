@@ -12,7 +12,7 @@ test('Demo closes only a confirmed fresh capped position and keeps the cooldown 
   let evidenceAvailable = true
   let evidenceReads = 0
   let orderLinkId = ''
-  let position: PersonalPosition = { symbol: 'BTCUSDT', side: 'Buy', qty: '0.004', positionIdx: 0, epoch: '17',
+  let position: PersonalPosition | null = { symbol: 'BTCUSDT', side: 'Buy', qty: '0.004', positionIdx: 0, epoch: '17',
     markPrice: '50000', qtyStep: '0.001', minQty: '0.001', maxQty: '1', minNotional: '5' }
   const path = ':memory:'
   const store = createStore(path, () => now)
@@ -113,6 +113,21 @@ test('Demo closes only a confirmed fresh capped position and keeps the cooldown 
   assert.deepEqual((await request('history', undefined, c)).history, [])
   assert.equal(store.executionByProposal(interrupted.id)?.status, 'FILLED')
   assert.equal(writes, 2)
+
+  const preparedPosition = { ...position, epoch: '21' }
+  position = null
+  const nextGuest = await enter()
+  await request('demo-review', {}, nextGuest, 422)
+  assert.equal(writes, 2)
+  position = preparedPosition
+  loseAcknowledgement = false
+  const nextReview = (await request('demo-review', {}, nextGuest)).review
+  assert.equal(nextReview.snapshot.position.epoch, '21')
+  assert.equal((await request('demo-confirm', { proposalId: nextReview.id }, nextGuest)).receipt.status, 'ACKNOWLEDGED')
+  assert.equal(writes, 3)
+  assert.deepEqual((await request('history', undefined, c)).history, [])
+  assert.equal((await request('demo-reconcile', { proposalId: nextReview.id }, nextGuest)).receipt.status, 'FILLED')
+  assert.deepEqual((await request('history', undefined, nextGuest)).history.map((row: { status: string }) => row.status), ['FILLED'])
 })
 
 test('two Demo owners read one account cycle and a partial read pauses their private state', async t => {

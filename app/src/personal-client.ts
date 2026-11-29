@@ -143,6 +143,9 @@ export function createPersonalClient(o: {
   function validSnapshot(snapshot: PersonalSnapshot, mode: HybridMode) {
     return !!snapshot && typeof snapshot.account === 'string' && snapshot.account.length > 0 && snapshot.account.length <= 128 &&
       Number.isSafeInteger(snapshot.observedAt) && (snapshot.position === null || validPositionSnapshot(snapshot.position)) &&
+      (snapshot.canTrade === undefined || typeof snapshot.canTrade === 'boolean') &&
+      (snapshot.canMonitor === undefined || typeof snapshot.canMonitor === 'boolean') &&
+      (snapshot.canMonitorBalance === undefined || typeof snapshot.canMonitorBalance === 'boolean') &&
       (mode === 'demo' || /^…\d{4}$/.test(snapshot.account))
   }
 

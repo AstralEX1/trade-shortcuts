@@ -1,27 +1,37 @@
 import assert from 'node:assert/strict'
 import { spawn, type ChildProcess } from 'node:child_process'
 import { createHmac } from 'node:crypto'
+import { mkdir, writeFile } from 'node:fs/promises'
 import type { AddressInfo } from 'node:net'
+import { join, relative, resolve } from 'node:path'
 import { setTimeout as wait } from 'node:timers/promises'
 import { createServer as viteServer, type ViteDevServer } from 'vite'
+import { FakeExchange } from '../server/src/fake-exchange.ts'
 import { createPersonalServer } from '../server/src/personal-http.ts'
 import { createStore } from '../server/src/store.ts'
 
 const uid = '12345'
 const apiKey = 'synthetic-simulator-key'
 const secret = 'synthetic-simulator-secret'
+const scenario = process.env.PERSONAL_SIM_SCENARIO ?? 'full'
+assert.ok(scenario === 'full' || scenario === 'background', `Unsupported PERSONAL_SIM_SCENARIO: ${scenario}`)
 const simPort = Number(process.env.PERSONAL_SIM_PORT ?? 9899)
 const simOrigin = 'http://127.0.0.1:' + simPort
+const evidenceDir = resolve(process.env.SIM_EVIDENCE ?? '.server-tmp/hybrid-verification')
+const evidenceName = scenario === 'background' ? 'personal-background' : 'personal-full'
 const store = createStore(':memory:')
+const ownerStore = createStore(':memory:')
 const phases = new Set<string>()
+const screenshots: string[] = []
 let writes = 0
 let orderLinkId = ''
+let executionId = ''
 let reportFill = false
 const reply = (result: unknown) => Response.json({ retCode: 0, result })
 const rows = (list: unknown[]) => reply({ category: 'linear', nextPageCursor: '', list })
 
 const relay = createPersonalServer({
-  store, uid,
+  store, uid, market: new FakeExchange(), ownerStore: () => ownerStore,
   async transmit(request) {
     const payload = request.body ?? request.url.search.slice(1)
     const { headers } = request
@@ -34,13 +44,14 @@ const relay = createPersonalServer({
       case '/v5/user/query-api': return reply({ apiKey, readOnly: 0, type: 1, userID: 12345,
         expiredAt: '1970-01-01T00:00:00Z', permissions: { ContractTrade: ['Order', 'Position'] } })
       case '/v5/account/info': return reply({ unifiedMarginStatus: 5, marginMode: 'REGULAR_MARGIN', isMasterTrader: false })
-      case '/v5/position/list': return rows([{ symbol: 'BTCUSDT', positionIdx: 0, side: 'Buy', size: '0.004', seq: 12, markPrice: '50000' }])
+      case '/v5/position/list': return rows([{ symbol: 'BTCUSDT', positionIdx: 0, side: 'Buy', size: '0.004', seq: 12, markPrice: '50000', liqPrice: '49000' }])
       case '/v5/market/instruments-info': return rows([{ symbol: 'BTCUSDT', status: 'Trading', contractType: 'LinearPerpetual',
         settleCoin: 'USDT', lotSizeFilter: { qtyStep: '0.001', minOrderQty: '0.001', maxMktOrderQty: '100', minNotionalValue: '5' } }])
       case '/v5/order/create': {
         const order = JSON.parse(payload)
         const execution = store.openExecutions()[0]
         assert.equal(execution?.status, 'SUBMITTING')
+        executionId = execution.id
         assert.equal(order.qty, '0.004')
         assert.equal(order.side, 'Sell')
         assert.equal(order.reduceOnly, true)
@@ -58,15 +69,17 @@ const relay = createPersonalServer({
 })
 
 const browserFixture = `
+const scenario = ${JSON.stringify(scenario)}
 const read = id => document.getElementById(id)?.textContent ?? ''
 const button = id => document.getElementById(id)
+const byText = (selector, value) => Array.from(document.querySelectorAll(selector)).find(el => el.textContent.trim() === value)
 let step = 0
 let submitted = false
-const signal = name => fetch('/__personal-fixture/' + name, { method: 'POST' })
+const signal = name => void fetch('/__personal-fixture/' + name, { method: 'POST' }).catch(() => {})
 let previousStatus = ''
-window.addEventListener('focus', () => void signal('window-focus'))
-window.addEventListener('blur', () => void signal('window-blur'))
-document.addEventListener('visibilitychange', () => void signal(document.hidden ? 'window-hidden' : 'window-visible'))
+window.addEventListener('focus', () => signal('window-focus'))
+window.addEventListener('blur', () => signal('window-blur'))
+document.addEventListener('visibilitychange', () => signal(document.hidden ? 'window-hidden' : 'window-visible'))
 setInterval(() => {
   const status = read('personal-status')
   if (status && status !== previousStatus) {
@@ -75,44 +88,69 @@ setInterval(() => {
       : status.startsWith('Review unavailable') ? 'review-failed'
       : status.startsWith('Review ended') ? 'review-lost'
       : status.startsWith('Testnet connected') ? 'connected' : ''
-    if (phase) void signal(phase)
+    if (phase) signal(phase)
   }
+  if (!document.hidden && !document.hasFocus()) window.focus()
   if (!submitted && button('personal-connect')?.disabled === false) {
     submitted = true
     button('personal-key').value = ${JSON.stringify(apiKey)}
     button('personal-secret').value = ${JSON.stringify(secret)}
     button('personal-connect').click()
-    void signal('crypto')
-    void signal(document.hasFocus() ? 'started-focused' : 'started-unfocused')
+    signal('crypto')
+    signal(document.hidden || !document.hasFocus() ? 'started-unfocused' : 'started-focused')
   }
-  if (step === 0 && read('personal-status') === 'Testnet connected' && button('personal-review')?.disabled === false) {
-    step = 1
-    button('personal-review').click()
+  if (step === 0 && read('personal-status') === 'Testnet connected') {
+    const open = byText('a', 'Open Shortcuts')
+    if (open && !open.hidden) { step = 1; open.click() }
   }
-  if (step === 1 && read('preview').includes('> Dismiss')) {
-    step = 2
-    void signal('first-review')
+  if (step === 1) {
+    const template = document.querySelector('button[aria-label*="full close"]')
+    if (template) { step = 2; template.click() }
   }
-  if (step === 2 && read('personal-history').includes('Dismissed') && button('personal-review')?.disabled === false) {
-    step = 3
-    void signal('dismissed')
-    button('personal-review').click()
+  if (step === 2) {
+    const add = byText('button', 'Add shortcut')
+    if (add && !add.disabled) { step = 3; add.click() }
   }
-  if (step === 3 && read('preview').includes('> Dismiss')) {
-    step = 4
-    void signal('second-review')
+  if (step === 3) {
+    const toggle = document.querySelector('main:not([hidden]) .tile__switch[aria-checked="false"]')
+    if (toggle) { step = 4; toggle.click(); signal('rule-enabled') }
   }
-  if (step === 4 && read('preview').includes('> Sell 0.004 BTC')) {
+  if (step === 4 && read('preview').includes('> Dismiss')) {
     step = 5
-    void signal('selected')
+    signal('automatic-review')
+    if (scenario === 'background') {
+      // The simulator cannot background a WebView; blur exercises the same lifecycle fence.
+      window.dispatchEvent(new Event('blur'))
+      signal('background-review')
+    }
   }
-  if (step === 5 && read('personal-history').includes('Outcome unknown') && read('personal-status').includes('Reply lost')) {
+  if (scenario === 'background') {
+    if (step === 5 && read('personal-status').startsWith('Review ended')) {
+      step = 6
+      signal('background-rejected')
+    }
+    return
+  }
+  if (step === 5 && read('personal-history').includes('Dismissed') && button('personal-review')?.disabled === false) {
     step = 6
-    void signal('unknown')
+    signal('dismissed')
+    button('personal-review').click()
   }
-  if (step === 6 && read('personal-history').includes('Filled 0.004 BTC') && read('personal-history').includes('simulated-bybit-order')) {
+  if (step === 6 && read('preview').includes('> Dismiss')) {
     step = 7
-    void signal('filled')
+    signal('manual-review')
+  }
+  if (step === 7 && read('preview').includes('> Close 100% · 0.004 BTC')) {
+    step = 8
+    signal('selected')
+  }
+  if (step === 8 && read('personal-history').includes('Outcome unknown') && read('personal-status').includes('Reply lost')) {
+    step = 9
+    signal('unknown')
+  }
+  if (step === 9 && read('personal-history').includes('Filled 0.004 BTC') && read('personal-history').includes('simulated-bybit-order')) {
+    step = 10
+    signal('filled')
   }
 }, 100)
 `
@@ -126,8 +164,45 @@ async function until(label: string, predicate: () => boolean | Promise<boolean>,
   throw new Error('Timed out waiting for ' + label)
 }
 
+type ConsoleEntry = { level?: string; message?: string }
+async function saveScreenshot(name: string, type: 'glasses' | 'webview' = 'glasses') {
+  const res = await fetch(`${simOrigin}/api/screenshot/${type}`, { signal: AbortSignal.timeout(12_000) })
+  assert.ok(res.ok, `screenshot ${type} failed: ${res.status}`)
+  const png = Buffer.from(await res.arrayBuffer())
+  assert.equal(png.subarray(1, 4).toString(), 'PNG')
+  if (type === 'glasses') {
+    assert.equal(png.readUInt32BE(16), 576)
+    assert.equal(png.readUInt32BE(20), 288)
+  }
+  const path = join(evidenceDir, `${evidenceName}-${name}.${type}.png`)
+  await writeFile(path, png)
+  screenshots.push(relative(process.cwd(), path))
+  return png
+}
+
+async function consoleEntries(): Promise<ConsoleEntry[]> {
+  const res = await fetch(`${simOrigin}/api/console`, { signal: AbortSignal.timeout(2_000) })
+  if (!res.ok) return []
+  const data = await res.json() as { entries?: ConsoleEntry[] }
+  return data.entries ?? []
+}
+
+async function stopOwned(child: ChildProcess | undefined) {
+  if (!child || child.exitCode !== null) return
+  child.kill('SIGTERM')
+  await Promise.race([
+    new Promise<void>(resolve => child.once('exit', () => resolve())),
+    wait(2_000),
+  ])
+  if (child.exitCode === null) child.kill('SIGKILL')
+}
+
+await mkdir(evidenceDir, { recursive: true })
 let vite: ViteDevServer | undefined
 let simulator: ChildProcess | undefined
+let outcome: 'passed' | 'failed' = 'failed'
+let failureKind = ''
+let capturedConsole: ConsoleEntry[] = []
 try {
   const ping = () => fetch(simOrigin + '/api/ping', { signal: AbortSignal.timeout(800) }).then(res => res.ok, () => false)
   if (await ping()) throw new Error('Simulator automation port is already in use')
@@ -160,46 +235,82 @@ try {
     }) as typeof res.end
   })
   await vite.listen()
-  simulator = spawn('node_modules/.bin/evenhub-simulator', ['http://127.0.0.1:5197/', '--automation-port', String(simPort)], { stdio: 'ignore' })
+  simulator = spawn(process.env.PERSONAL_SIM_BIN ?? 'node_modules/.bin/evenhub-simulator',
+    ['http://127.0.0.1:5197/', '--automation-port', String(simPort), '--no-aid'], { stdio: 'ignore' })
   await until('simulator', ping)
   const input = async (action: string) => {
     const res = await fetch(simOrigin + '/api/input', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action }) })
     assert.ok(res.ok)
   }
-  const glassImage = async () => Buffer.from(await (await fetch(simOrigin + '/api/screenshot/glasses')).arrayBuffer())
+  await until('WebView start', () => phases.has('started-focused') || phases.has('started-unfocused'), 40_000)
   await until('WebView diagnostics', () => phases.has('crypto'))
-  await until('first review', () => phases.has('first-review'))
+  await until('automatic rule review', () => phases.has('automatic-review'), 40_000)
   await wait(1400)
-  const initial = await glassImage()
-  assert.equal(initial.subarray(1, 4).toString(), 'PNG')
-  await input('click')
-  await until('dismissed History entry', () => phases.has('dismissed'))
-  assert.equal(writes, 0)
-  await until('second review', () => phases.has('second-review'))
-  await wait(1400)
-  // The DOM preview can lead the actual frame while the bridge is still transferring the icon.
-  // Down always selects the same choice, so retry only that harmless input across the swipe gate.
-  await until('confirm selection', async () => {
-    if (phases.has('selected')) return true
-    await input('down')
-    await wait(850)
-    return phases.has('selected')
-  })
-  await until('updated glasses frame', async () => !initial.equals(await glassImage()))
-  await wait(500)
-  await input('click')
-  await input('click')
-  await until('unknown History after lost reply', () => phases.has('unknown'))
-  assert.equal(writes, 1)
-  reportFill = true
-  await until('exchange-verified History fill', () => phases.has('filled'))
-  assert.equal(writes, 1)
-  console.log('Personal simulator passed: Web Crypto, G2 review, Dismiss (0 writes), duplicate tap and lost reply (1 write), unknown → verified History fill.')
+  if (scenario === 'background') {
+    await saveScreenshot('background-review')
+    await until('background review rejection', () => phases.has('background-rejected'))
+    assert.equal(writes, 0)
+    await saveScreenshot('background-rejected')
+    outcome = 'passed'
+    console.log('Personal background simulator passed: automatic review was invalidated on blur with zero writes.')
+  } else {
+    await saveScreenshot('automatic-review')
+    await input('click')
+    await until('dismissed History entry', () => phases.has('dismissed'))
+    assert.equal(writes, 0)
+    await until('manual review after Dismiss', () => phases.has('manual-review'))
+    await wait(1400)
+    const initial = await saveScreenshot('manual-review')
+    await until('confirm selection', async () => {
+      if (phases.has('selected')) return true
+      await input('down')
+      await wait(850)
+      return phases.has('selected')
+    })
+    const selected = await saveScreenshot('selected-review')
+    assert.ok(!initial.equals(selected), 'glasses frame did not change after selecting confirm')
+    await input('click')
+    await input('click')
+    await until('unknown History after lost reply', () => phases.has('unknown'))
+    assert.equal(writes, 1)
+    reportFill = true
+    await until('exchange-verified History fill', () => phases.has('filled'))
+    assert.equal(writes, 1)
+    const execution = store.execution(executionId)
+    assert.equal(execution?.status, 'FILLED')
+    assert.equal(execution.filledQty, 0.004)
+    await saveScreenshot('filled-receipt')
+    await saveScreenshot('history', 'webview')
+    outcome = 'passed'
+    console.log('Personal simulator passed: automatic rule, Dismiss (0 writes), duplicate tap and lost reply (1 write), unknown → verified History fill.')
+  }
+  capturedConsole = await consoleEntries()
+  const unexpected = capturedConsole.filter(e => /\[(?:uncaught|unhandledrejection)\]/.test(e.message ?? ''))
+  assert.deepEqual(unexpected, [])
+} catch (error) {
+  failureKind = error instanceof Error ? error.name : 'unknown'
+  await saveScreenshot('debug-glasses').catch(() => {})
+  await saveScreenshot('debug-webview', 'webview').catch(() => {})
+  throw error
 } finally {
   console.log('Simulator signals: ' + [...phases].join(', '))
-  simulator?.kill()
+  if (!capturedConsole.length) capturedConsole = await consoleEntries().catch(() => [])
+  await stopOwned(simulator)
   await vite?.close()
   relay.closeAllConnections()
   relay.close()
+  const execution = executionId ? store.execution(executionId) : null
+  const journal = (execution ? [execution] : []).map(e => ({ id: e.id, proposalId: e.proposalId, status: e.status,
+    filledQty: e.filledQty, avgPrice: e.avgPrice, orderId: e.orderId, terminal: e.terminal,
+    orderLinkId: e.terms.type === 'order' ? e.terms.orderLinkId : undefined }))
+  await writeFile(join(evidenceDir, `${evidenceName}-journal.json`), JSON.stringify(journal, null, 2) + '\n')
+  await writeFile(join(evidenceDir, `${evidenceName}-summary.json`), JSON.stringify({
+    scenario, outcome, failureKind: failureKind || undefined, phases: [...phases], writes,
+    orderLinkIdPresent: !!orderLinkId, screenshots,
+    console: { entries: capturedConsole.length,
+      fetchFailures: capturedConsole.filter(e => /^\[fetch\]/.test(e.message ?? '')).length,
+      unexpectedErrors: capturedConsole.filter(e => /\[(?:uncaught|unhandledrejection)\]/.test(e.message ?? '')).length },
+  }, null, 2) + '\n')
+  ownerStore.close()
   store.close()
 }

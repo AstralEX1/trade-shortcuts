@@ -202,3 +202,63 @@ test('Demo refreshes in the foreground, clears stale positions, and does not rep
   assert.equal(reads, 4)
   assert.equal(client.state.review, displayed)
 })
+
+for (const field of ['canTrade', 'canMonitor', 'canMonitorBalance'] as const) {
+  test(`snapshot rejects non-boolean ${field}`, async () => {
+    const { createPersonalClient } = await import('../src/personal-client.ts')
+    let demoReviews = 0
+    const client = createPersonalClient({
+      now: () => now, foreground: () => true, changed: () => {},
+      request: async route => {
+        if (route === 'session') return { token: 'demo-bearer', mode: 'demo' }
+        if (route === 'demo') return { connection: { ...snapshot, [field]: 'false' } }
+        if (route === 'demo-review') { demoReviews++; return { review } }
+        if (route === 'disconnect' || route === 'history') return route === 'history' ? { history: [] } : {}
+        assert.fail('Unexpected route: ' + route)
+      },
+    })
+    await client.tryDemo()
+    assert.equal(client.state.mode, null)
+    await client.requestReview()
+    assert.equal(demoReviews, 0)
+  })
+}
+
+test('malformed Personal monitoring capability cannot create a review or write', async () => {
+  const { createPersonalClient } = await import('../src/personal-client.ts')
+  const { signPersonal } = await import('../src/personal-signer.ts')
+  let phase = 'connect'
+  let nowAt = now
+  let reservations = 0
+  let reduceOnlySignatures = 0
+  const automatic = { ...review, rule: { id: 'rule-1', version: 2, title: 'Near liquidation close', reason: '2.5% to liquidation' } }
+  const client = createPersonalClient({
+    now: () => nowAt, foreground: () => true, changed: () => {},
+    sign: (...args) => {
+      if (args[2].kind === 'reduceOnlyMarketClose') reduceOnlySignatures++
+      return signPersonal(...args)
+    },
+    request: async route => {
+      if (route === 'session') return { token: 'personal-bearer' }
+      if (route === 'connect-ticket' || route === 'monitor-ticket') {
+        phase = route === 'connect-ticket' ? 'connect' : 'monitor'
+        return { ticket: route, issuedAt: nowAt }
+      }
+      if (route === 'history') return { history: [] }
+      if (route === 'reserve') { reservations++; return {} }
+      if (route === 'read') {
+        if (phase === 'connect') return { connection: { ...snapshot, canMonitor: true, observedAt: nowAt } }
+        return { monitor: { ...snapshot, canMonitor: 'false', observedAt: nowAt }, review: automatic }
+      }
+      assert.fail('Unexpected route: ' + route)
+    },
+  })
+  await client.connect('synthetic-personal-key', secret)
+  nowAt += 2000
+  await client.pollAccount()
+  assert.equal(client.state.review, null)
+  assert.equal(client.state.monitoringPaused, true)
+  assert.equal(client.state.snapshot?.position, null)
+  assert.equal(reservations, 0)
+  assert.equal(reduceOnlySignatures, 0)
+})
