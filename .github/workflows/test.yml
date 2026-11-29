@@ -41,5 +41,5 @@ jobs:
           test -s "$RUNNER_TEMP/trade-shortcuts.ehpk"
       - name: Build and validate Hybrid Testnet package
         run: |
-          npm run pack -- --hybrid https://relay.example.invalid "$RUNNER_TEMP/trade-shortcuts-hybrid.ehpk"
+          npm run pack -- --hybrid "$RUNNER_TEMP/trade-shortcuts-hybrid.ehpk"
           test -s "$RUNNER_TEMP/trade-shortcuts-hybrid.ehpk"
