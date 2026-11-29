@@ -69,7 +69,7 @@ export function mountPersonalPhone(root: HTMLElement, client: ReturnType<typeof 
     h('div', { class: 'group' }, h('div', { class: 'row' }, h('span', {}, 'Glasses'), glasses)),
     form, account, guidance, actions, message, clock,
     recovery,
-    h('p', { class: 'footnote' }, 'Closing the plugin can end your session. A new session starts with empty History. Save the order reference if an outcome is uncertain.'),
+    h('p', { class: 'footnote' }, 'Closing the plugin can end your session. Personal History is tied to the verified Testnet account; Demo History is tied to the guest session. Save the order reference if an outcome is uncertain.'),
     h('h2', { class: 'group-label' }, 'Lens now'),
     h('div', { class: 'lens' }, h('span', { id: 'preview-icon', class: 'lens__icon' }), h('pre', { id: 'preview', class: 'lens__text' })),
   )
