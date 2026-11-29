@@ -244,7 +244,7 @@ export function executionLine(e: Execution): string {
     case 'AUTHORIZED':
     case 'VALIDATING':
     case 'SUBMITTING': return 'Sending…'
-    case 'ACKNOWLEDGED': return 'Submitted · waiting for fill'
+    case 'ACKNOWLEDGED': return t.type === 'cancel' ? 'Submitted · verifying cancellation' : 'Submitted · waiting for fill'
     case 'FILLED': return `Filled · ${e.filledQty} ${coin(t.symbol)} at ${price(e.avgPrice)}`
     case 'PARTIALLY_FILLED': return `Partly filled · ${e.filledQty} of ${t.type === 'order' ? t.qty : ''} ${coin(t.symbol)}`
     case 'PARTIALLY_FILLED_CANCELLED': return `Filled ${e.filledQty} of ${t.type === 'order' ? t.qty : ''} ${coin(t.symbol)}${e.avgPrice > 0 ? ` at ${price(e.avgPrice)}` : ''} · remainder cancelled`

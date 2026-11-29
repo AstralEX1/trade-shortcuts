@@ -329,7 +329,7 @@ export function createSession(ex: Exchange, store: Store, clock: () => number = 
   }
 
   const executor = createExecutor({
-    ex, store, clock,
+    ex, store, clock, confirmCancellation: requireFresh,
     async revalidate(p) {
       if (p.terms.type === 'notify') return { ok: false, message: 'Nothing to send' }
       // fresh reads, not the last poll (§9 step 2): the price too, so a level or a distance is checked as it is at the tap

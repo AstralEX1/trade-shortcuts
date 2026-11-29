@@ -365,7 +365,8 @@ export function createBybit(o: {
     },
 
     async cancelOrder(symbol, orderId) {
-      await call('POST', '/v5/order/cancel', { category: 'linear', symbol, orderId })
+      const ack = await call<{ orderId?: string }>('POST', '/v5/order/cancel', { category: 'linear', symbol, orderId })
+      if (o.privateCall && ack?.orderId !== orderId) throw new Error('Unverified Bybit cancellation acknowledgement')
     },
 
     async order(symbol, ref) {
