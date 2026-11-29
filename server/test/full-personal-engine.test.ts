@@ -5,7 +5,7 @@ import { createPersonalServer } from '../src/personal-http.ts'
 import { createStore } from '../src/store.ts'
 import { FakeExchange } from '../src/fake-exchange.ts'
 import { createPersonalClient, personalRequest } from '../../app/src/personal-client.ts'
-import { ACTION_TYPES, CONDITION_TYPES, TEMPLATES, type Action, type Condition, type Scope } from '../src/registry.ts'
+import { ACTION_TYPES, CONDITION_TYPES, TEMPLATES, type Action, type Condition, type Scope, type TriggerMode } from '../src/registry.ts'
 import type { Order, Position, Proposal, ServerState } from '../src/types.ts'
 
 const KEY='fixture-full-engine-key'
@@ -16,7 +16,8 @@ const baseOrder:Order={orderId:'fixture-order',orderLinkId:'existing',symbol:SYM
 const profit:Condition={id:'c1',type:'PROFIT',unit:'USDT',threshold:'10'}
 const px:Condition={id:'c1',type:'PRICE',source:'LAST',operator:'GTE',threshold:'110'}
 const all:Scope={type:'ALL_POSITIONS'}
-const scenarios:{action:Action;condition:Condition;scope:Scope;flat?:boolean;noStop?:boolean;expected:string[]}[]=[
+type Scenario={action:Action;condition:Condition;scope:Scope;flat?:boolean;noStop?:boolean;expected:string[];label?:string;trigger?:TriggerMode;prepare?:(ex:FakeExchange,now:number)=>void;advance?:(ex:FakeExchange,now:number)=>void}
+const scenarios:Scenario[]=[
  {action:{type:'CLOSE_POSITION',percent:'50'},condition:profit,scope:all,expected:['/v5/order/create']},
  {action:{type:'MOVE_SL',target:{kind:'ENTRY_OFFSET',percent:'0'}},condition:profit,scope:all,expected:['/v5/position/trading-stop']},
  {action:{type:'SET_SL',target:{kind:'ENTRY_OFFSET',percent:'-5'}},condition:profit,scope:all,noStop:true,expected:['/v5/position/trading-stop']},
@@ -28,9 +29,33 @@ const scenarios:{action:Action;condition:Condition;scope:Scope;flat?:boolean;noS
  {action:{type:'CANCEL_ORDER'},condition:{id:'c1',type:'ORDER_STALE',minutes:10},scope:{type:'ALL_ORDERS'},expected:['/v5/order/cancel']},
  {action:{type:'NOTIFY'},condition:profit,scope:all,expected:[]},
 ]
+const notify={type:'NOTIFY'} as const
+const symbolScope={type:'SYMBOL',symbol:SYMBOL} as const
+const orderScope={type:'ALL_ORDERS'} as const
+const fill=(ex:FakeExchange,now:number,partial=false,closed=false)=>{
+ ex.fills.push({id:'fixture-exec',orderId:baseOrder.orderId,orderLinkId:baseOrder.orderLinkId,symbol:SYMBOL,side:closed?'Sell':'Buy',qty:partial?0.5:1,price:120,leavesQty:partial?0.5:0,time:now,...(closed?{closedBy:'SL' as const}:{})})
+ ex.orders=partial?[{...baseOrder,leavesQty:0.5}]:[]
+ if(closed) ex.list=[]
+}
+const conditionScenarios:Scenario[]=[
+ {action:notify,condition:px,scope:symbolScope,expected:[]},
+ {action:notify,condition:{id:'c1',type:'PRICE_CHANGE',source:'LAST',direction:'UP',percent:'5'},scope:all,expected:[],advance:ex=>{ex.prices[SYMBOL]=132;ex.setMark(SYMBOL,132)}},
+ {action:notify,condition:profit,scope:all,expected:[]},
+ {action:notify,condition:{id:'c1',type:'LOSS',unit:'USDT',threshold:'10'},scope:all,expected:[],prepare:ex=>{ex.list[0].entryPrice=140;ex.list[0].unrealisedPnl=-20}},
+ {action:notify,condition:{id:'c1',type:'NEAR_LIQUIDATION',distancePct:'3'},scope:all,expected:[],prepare:ex=>{ex.list[0].liqPrice=117}},
+ {action:notify,condition:{id:'c1',type:'NEAR_SL',distancePct:'3'},scope:all,expected:[],prepare:ex=>{ex.list[0].stopLoss=118}},
+ {action:notify,condition:{id:'c1',type:'NEAR_TP',distancePct:'3'},scope:all,expected:[],prepare:ex=>{ex.list[0].takeProfit=122}},
+ {action:notify,condition:{id:'c1',type:'ORDER_FILLED'},scope:orderScope,expected:[],trigger:'ON_EVENT',prepare:ex=>{ex.orders=[{...baseOrder}]},advance:(ex,now)=>fill(ex,now)},
+ {action:notify,condition:{id:'c1',type:'ORDER_PARTIAL'},scope:orderScope,expected:[],trigger:'ON_EVENT',prepare:ex=>{ex.orders=[{...baseOrder}]},advance:(ex,now)=>fill(ex,now,true)},
+ {action:notify,condition:{id:'c1',type:'VOLUME_SPIKE',windowSec:300,multiplier:'3'},scope:all,expected:[],prepare:(ex,now)=>{const m=Math.floor(now/60000)*60000;ex.candles[SYMBOL]=Array.from({length:70},(_,i)=>({start:m-(70-i)*60000,close:120,volume:i>=65?4000:1000}))}},
+ {action:notify,condition:{id:'c1',type:'FUNDING',ratePct:'0.05',minutesBefore:30},scope:all,expected:[],prepare:(ex,now)=>{ex.funding[SYMBOL]={ratePct:0.06,at:now+20*60000}}},
+ {action:notify,condition:{id:'c1',type:'ORDER_STALE',minutes:10},scope:orderScope,expected:[],prepare:ex=>{ex.orders=[{...baseOrder}]}},
+ {action:notify,condition:{id:'c1',type:'POSITION_CLOSED',by:'SL'},scope:all,expected:[],trigger:'ON_EVENT',advance:(ex,now)=>fill(ex,now,false,true)},
+]
 test('full Personal HTTP engine executes the original action catalog through locally signed requests',async t=>{
  assert.deepEqual(scenarios.map(s=>s.action.type),[...ACTION_TYPES])
- for(const scenario of scenarios) await t.test(scenario.action.type,async t=>{
+ assert.deepEqual(conditionScenarios.map(s=>s.condition.type),[...CONDITION_TYPES])
+ for(const scenario of [...scenarios,...conditionScenarios.map(s=>({...s,label:'IF '+s.condition.type}))]) await t.test(scenario.label??scenario.action.type,async t=>{
   let now=1_800_000_000_000
   const clock=()=>now
   const exchange=new FakeExchange()
@@ -38,6 +63,7 @@ test('full Personal HTTP engine executes the original action catalog through loc
   exchange.prices[SYMBOL]=120
   exchange.list=scenario.flat?[]:[{...basePosition,...(scenario.noStop?{stopLoss:0}:{})}]
   exchange.orders=scenario.action.type==='CANCEL_ORDER'?[{...baseOrder}]:[]
+  scenario.prepare?.(exchange,now)
   const journal=createStore(':memory:',clock)
   let writes:string[]=[]
   const ret=(result:unknown)=>Response.json({retCode:0,result})
@@ -77,7 +103,7 @@ test('full Personal HTTP engine executes the original action catalog through loc
       if(id){const p=exchange.placed.get(id);return page(p?[{orderId:p.orderId,orderStatus:p.status,cumExecQty:String(p.cumExecQty),avgPrice:String(p.avgPrice)}]:[])}
       return page(exchange.orders.map(o=>({...o,orderStatus:o.status,createdTime:String(o.createdAt)})))
      }
-     case '/v5/execution/list':return page(exchange.fills.map(f=>({execId:f.id,orderId:f.orderId,orderLinkId:f.orderLinkId,symbol:f.symbol,side:f.side,execQty:String(f.qty),execPrice:String(f.price),leavesQty:String(f.leavesQty),execTime:String(f.time)})))
+     case '/v5/execution/list':return page(exchange.fills.map(f=>({execId:f.id,orderId:f.orderId,orderLinkId:f.orderLinkId,symbol:f.symbol,side:f.side,execQty:String(f.qty),execPrice:String(f.price),leavesQty:String(f.leavesQty),execTime:String(f.time),...(f.closedBy==='SL'?{stopOrderType:'StopLoss'}:{})})))
      default:assert.fail('Unexpected read '+path)
     }
    }
@@ -108,8 +134,9 @@ test('full Personal HTTP engine executes the original action catalog through loc
   assert.equal(catalog.actions.length,ACTION_TYPES.length)
   for(const rule of await owner<{id:string;version:number;enabled:boolean}[]>('/shortcuts')) if(rule.enabled) await owner('/shortcuts/'+rule.id+'/pause',{version:rule.version})
   await owner('/shortcuts',{name:'Fixture '+scenario.action.type,scope:scenario.scope,conditions:{logic:'ALL',items:[scenario.condition]},
-    action:scenario.action,trigger:{mode:scenario.flat || scenario.action.type==='INCREASE_POSITION' ? 'ONCE' : 'ON_ENTRY'},delivery:{glasses:true,phone:true},enabled:true})
-  const next=await owner<ServerState>('/state?client=lens')
+    action:scenario.action,trigger:{mode:scenario.trigger??(scenario.flat || scenario.action.type==='INCREASE_POSITION' ? 'ONCE' : 'ON_ENTRY')},delivery:{glasses:true,phone:true},enabled:true})
+  let next=await owner<ServerState>('/state?client=lens')
+  if(scenario.advance){now+=2500;scenario.advance(exchange,now);next=await owner<ServerState>('/state?client=lens')}
   assert.ok(next.card,JSON.stringify({error:next.error,history:await owner('/history')}))
   const card=next.card as Proposal
   assert.equal(card.simulated,false)
