@@ -79,3 +79,74 @@ for (const scenario of ['dismiss', 'size', 'side', 'slot', 'epoch', 'account', '
     if (expected) assert.equal(client.state.history[0].id, 'stable-execution')
   })
 }
+
+test('automatic Personal monitoring review is accepted once and frozen', async () => {
+  const { createPersonalClient } = await import('../src/personal-client.ts')
+  let mode = ''
+  let nowAt = now
+  const automatic = { ...review, rule: { id: 'rule-1', version: 2, title: 'Near liquidation close', reason: '2.5% to liquidation' } }
+  const client = createPersonalClient({
+    now: () => nowAt, foreground: () => true, changed: () => {},
+    request: async route => {
+      if (route === 'session') return { token: 'session-bearer' }
+      if (route === 'connect-ticket') { mode = 'connect'; return { ticket: 'connect', issuedAt: nowAt } }
+      if (route === 'monitor-ticket') { mode = 'monitor'; return { ticket: 'monitor', issuedAt: nowAt } }
+      if (route === 'history') return { history: [] }
+      if (route === 'read') {
+        if (mode === 'connect') return { connection: { ...snapshot, canMonitor: true } }
+        return { monitor: { ...snapshot, canMonitor: true, observedAt: nowAt }, review: automatic }
+      }
+      assert.fail('Unexpected route: ' + route)
+    },
+  })
+  await client.connect('synthetic-personal-key', secret)
+  nowAt += 2000
+  await client.pollAccount()
+  assert.deepEqual(client.state.review, automatic)
+  assert.ok(Object.isFrozen(client.state.review))
+  assert.ok(Object.isFrozen(client.state.review!.snapshot))
+  assert.ok(Object.isFrozen(client.state.review!.snapshot.position))
+  const displayed = client.state.review
+  await client.pollAccount()
+  assert.equal(client.state.review, displayed)
+})
+
+test('Demo refreshes in the foreground, clears stale positions, and does not replace an active review', async () => {
+  const { createPersonalClient } = await import('../src/personal-client.ts')
+  let nowAt = 1000
+  let visible = true
+  let reads = 0
+  const demoSnapshot = { account: 'Shared Testnet account', observedAt: nowAt, canTrade: true,
+    position: { ...position } }
+  const demoReview = { ...review, snapshot: { ...snapshot, account: 'Shared Testnet account', observedAt: nowAt, canTrade: true } }
+  const client = createPersonalClient({
+    now: () => nowAt, foreground: () => visible, changed: () => {},
+    request: async route => {
+      if (route === 'session') return { token: 'demo-bearer', mode: 'demo' }
+      if (route === 'demo') { reads++; return { connection: { ...demoSnapshot, observedAt: nowAt } } }
+      if (route === 'demo-review') return { review: { ...demoReview, expiresAt: nowAt + 30_000, snapshot: { ...demoReview.snapshot, observedAt: nowAt } } }
+      if (route === 'history') return { history: [] }
+      if (route === 'dismiss') return {}
+      assert.fail('Unexpected route: ' + route)
+    },
+  })
+  await client.tryDemo()
+  assert.equal(reads, 1)
+  nowAt += 2000
+  await client.pollAccount()
+  assert.equal(reads, 2)
+  assert.equal(client.state.snapshot?.position?.qty, position.qty)
+  visible = false
+  client.invalidate()
+  assert.equal(client.state.snapshot?.position, null)
+  visible = true
+  nowAt += 6000
+  await client.pollAccount()
+  assert.equal(reads, 3)
+  await client.requestReview()
+  const displayed = client.state.review
+  nowAt += 2000
+  await client.pollAccount()
+  assert.equal(reads, 4)
+  assert.equal(client.state.review, displayed)
+})

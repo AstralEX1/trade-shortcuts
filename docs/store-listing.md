@@ -6,15 +6,16 @@
 | --- | --- |
 | Name | Trade Shortcuts |
 | Package ID | `com.tradeshortcuts.g2` |
-| Version | 0.1.5 |
+| Version | 0.1.7 |
 | Language | English |
 | Suggested tags | Trading, Bybit, Alerts |
 
 | Material | Link |
 | --- | --- |
-| Interactive demo | [Paper BTC liquidation scenario](https://trade-shortcuts-pi.vercel.app/sandbox/#liquidation) |
+| Phone app | [Hosted phone interface](https://tradeshortcuts.xyz/phone/) · paper server token required |
+| Interactive demo | [Paper BTC liquidation scenario](https://tradeshortcuts.xyz/sandbox/#liquidation) |
 | Physical G2 | [Beta installation and testing](judge-testing.md) |
-| Project site | [Trade Shortcuts](https://trade-shortcuts-pi.vercel.app/) |
+| Project site | [Trade Shortcuts](https://tradeshortcuts.xyz/) |
 
 ## About this plugin
 
@@ -28,14 +29,14 @@ When a price reaches your target or a position gets close to liquidation, see th
 
 **Get started.** Try the paper scenario in your browser or connect the plugin to a Trade Shortcuts server with a paper account, Bybit Demo Trading or Bybit Testnet. Alerts appear while the plugin is open on G2. Optional voice replies require server transcription.
 
-## What’s new in 0.1.5
+## What’s new in 0.1.7
 
-Improved recognition of spoken close requests from the position screen. Choose **Speak** and say “close” to open a proposal with **Dismiss** selected.
+Order results now retain partial fills when the remaining quantity is cancelled, and equal-priority alerts follow the intended action order. Phone layouts handle narrow screens and larger text better; browser Sandbox confirmations use gestures.
 
 ## Assets and permissions
 
 - [24 × 24 monochrome icon](../assets/even-hub-icon.png) and [grayscale cover](../assets/even-hub-cover.png).
-- [Privacy policy](https://trade-shortcuts-pi.vercel.app/privacy.html) covers the server connection, local settings, account history, and optional G2 microphone and transcription. The two requested permissions are declared in [app.json](../app/app.json).
+- [Privacy policy](https://tradeshortcuts.xyz/privacy.html) covers the server connection, local settings, account history, and optional G2 microphone and transcription. The two requested permissions are declared in [app.json](../app/app.json).
 
 ## Reviewer walkthrough
 
@@ -47,7 +48,7 @@ Record the app and phone versions, G2 firmware, input device, and results before
 
 ## App screenshots
 
-Current screens from the [landing](https://trade-shortcuts-pi.vercel.app/). Lens frames are the gallery files. Phone frames are the shortcut list and the template list.
+Current screens from the [landing](https://tradeshortcuts.xyz/). Lens frames are the gallery files. Phone frames are the shortcut list and the template list.
 
 ### G2
 

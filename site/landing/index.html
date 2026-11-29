@@ -55,8 +55,7 @@ body{font-family:Manrope,system-ui,-apple-system,"Segoe UI",Arial,sans-serif}
 .sl .qa-p{height:var(--accordion-panel-height);overflow:hidden;transition:height .25s var(--ease)}
 .sl .qa-p[data-starting-style],.sl .qa-p[data-ending-style]{height:0}
 @media (max-width:760px){.sl .qa-t{font-size:16px;min-height:56px}}
-.sl #setup-on-g2,.sl #shortcut-builder{scroll-margin-top:88px}
-.sl #setup-on-g2 ol{list-style:decimal}
+.sl #shortcut-builder{scroll-margin-top:88px}
 /* alert cards are lens screens on a photo; crop the empty photo under the text (lowest text: detail.jpg, y 463 of 576). Position screens fill the frame, so they keep the full 2:1. */
 .sl .cards img{background:#000;border-color:rgba(0,0,0,.25);aspect-ratio:1152/490;object-fit:cover;object-position:top}
 /* Voice cards keep the full lens: “Say yes or no” is the last line, and the usual crop would hide it. */
@@ -125,7 +124,7 @@ body{font-family:Manrope,system-ui,-apple-system,"Segoe UI",Arial,sans-serif}
 <body data-theme="light" class="antialiased bg-bg text-ink">
 <div class="contents">
 
-<header class="fixed inset-x-0 top-0 z-50 border-b bg-[rgba(243,244,246,0.88)] backdrop-blur-[14px] backdrop-saturate-[1.3] transition-colors duration-300 border-[rgba(26,22,18,0.08)]"><div class="mx-auto flex h-14 w-[calc(100%-32px)] items-center gap-7 min-[761px]:w-[min(1320px,calc(100%-40px))] min-[981px]:h-16"><a href="#top" aria-label="Trade Shortcuts home" class="flex min-h-[44px] items-center gap-[9px] text-[17px] font-extrabold tracking-[-0.02em] text-ink"><img src="img/lockup.svg" alt="Trade Shortcuts" width="214" height="20" class="h-5 w-auto"></a><nav aria-label="Main" class="ml-3 hidden items-center gap-[26px] min-[981px]:flex"><a href="sandbox/" class="text-[14.5px] font-semibold text-ink-muted transition-colors hover:text-ink">Sandbox</a><a href="https://trade-shortcuts-app.vercel.app" class="text-[14.5px] font-semibold text-ink-muted transition-colors hover:text-ink">Phone app</a><a href="https://github.com/AstralEX1/trade-shortcuts" class="text-[14.5px] font-semibold text-ink-muted transition-colors hover:text-ink">GitHub</a></nav><a href="sandbox/" class="group ml-auto hidden md:flex items-center gap-2.5 whitespace-nowrap rounded-full bg-[#151515] px-5 py-3 text-sm font-bold leading-[1.2] text-white transition-colors hover:bg-[#2c2724]">Try in browser <span class="transition-transform duration-300 group-hover:translate-x-[3px]">→</span></a><a href="#setup-on-g2" class="group ml-auto md:hidden inline-flex items-center gap-2.5 whitespace-nowrap rounded-full bg-[#151515] px-5 py-3 text-sm font-bold leading-[1.2] text-white transition-colors hover:bg-[#2c2724]">Set up on G2 <span class="transition-transform duration-300 group-hover:translate-x-[3px]">→</span></a></div></header>
+<header class="fixed inset-x-0 top-0 z-50 border-b bg-[rgba(243,244,246,0.88)] backdrop-blur-[14px] backdrop-saturate-[1.3] transition-colors duration-300 border-[rgba(26,22,18,0.08)]"><div class="mx-auto flex h-14 w-[calc(100%-32px)] items-center gap-7 min-[761px]:w-[min(1320px,calc(100%-40px))] min-[981px]:h-16"><a href="#top" aria-label="Trade Shortcuts home" class="flex min-h-[44px] items-center gap-[9px] text-[17px] font-extrabold tracking-[-0.02em] text-ink"><img src="img/lockup.svg" alt="Trade Shortcuts" width="214" height="20" class="h-5 w-auto"></a><nav aria-label="Main" class="ml-3 hidden items-center gap-[26px] min-[981px]:flex"><a href="sandbox/" class="text-[14.5px] font-semibold text-ink-muted transition-colors hover:text-ink">Sandbox</a><a href="/phone/" class="text-[14.5px] font-semibold text-ink-muted transition-colors hover:text-ink">Phone app</a><a href="https://github.com/AstralEX1/trade-shortcuts" class="text-[14.5px] font-semibold text-ink-muted transition-colors hover:text-ink">GitHub</a></nav><a href="sandbox/" class="group ml-auto inline-flex items-center gap-2.5 whitespace-nowrap rounded-full bg-[#151515] px-5 py-3 text-sm font-bold leading-[1.2] text-white transition-colors hover:bg-[#2c2724]">Try in browser <span class="transition-transform duration-300 group-hover:translate-x-[3px]">→</span></a></div></header>
 <div aria-hidden="true" class="h-14 min-[981px]:h-16"></div>
 
 <div class="sl">
@@ -138,7 +137,7 @@ body{font-family:Manrope,system-ui,-apple-system,"Segoe UI",Arial,sans-serif}
       <div class="ihead"><span class="lg"><img src="img/symbol-on-dark.svg" alt=""></span><span class="pn">Trading assistant for Even G2</span></div>
       <h1>Your positions, <em>watched.</em></h1>
       <p class="isub">Trading rules you build on your phone, answered on your glasses. Set and forget: one rule covers every Bybit position you open, today’s and tomorrow’s, and puts the exact trade on the lens for your tap.</p>
-      <div class="cta-slot" data-cta="hero"><div class="max-w-[500px]"><div class="flex flex-wrap gap-2.5"><div class="min-w-0 flex-1 md:min-w-[235px]"><div class="w-full"><a href="#setup-on-g2" class="flex h-12 w-full items-center justify-center gap-2.5 rounded-full px-4 text-[15px] font-semibold transition-colors duration-500 md:h-[52px] md:px-6 bg-ink text-white shadow-soft"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="6.5" cy="14" r="3.5"/><circle cx="17.5" cy="14" r="3.5"/><path d="M10 14h4M3 14l1.5-6M21 14l-1.5-6"/></svg>Set up on G2</a></div></div><a href="sandbox/" class="flex h-12 min-w-0 flex-1 items-center justify-center gap-2 rounded-full border border-ink/10 bg-white px-4 text-[15px] font-semibold text-ink-muted transition-colors hover:text-ink md:h-[52px] md:min-w-[235px] md:gap-2.5 md:px-5 md:text-[15px]"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>Try in browser</a></div></div></div>
+      <div class="cta-slot" data-cta="hero"><div class="max-w-[500px]"><div class="flex flex-wrap gap-2.5"><div class="min-w-0 flex-1 md:min-w-[235px]"><div class="w-full"><a href="sandbox/" class="flex h-12 w-full items-center justify-center gap-2.5 rounded-full px-4 text-[15px] font-semibold transition-colors duration-500 md:h-[52px] md:px-6 bg-ink text-white shadow-soft"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>Try in browser</a></div></div><a href="https://github.com/AstralEX1/trade-shortcuts/blob/main/docs/judge-testing.md#local-qr-on-your-own-g2" target="_blank" rel="noopener" class="flex h-12 min-w-0 flex-1 items-center justify-center gap-2 rounded-full border border-ink/10 bg-white px-4 text-[15px] font-semibold text-ink-muted transition-colors hover:text-ink md:h-[52px] md:min-w-[235px] md:gap-2.5 md:px-5 md:text-[15px]"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="6.5" cy="14" r="3.5"/><circle cx="17.5" cy="14" r="3.5"/><path d="M10 14h4M3 14l1.5-6M21 14l-1.5-6"/></svg>Set up on G2</a></div><a href="https://x.com/AstralEX163/status/2126603447172841705" target="_blank" rel="noopener noreferrer" class="mt-2 inline-flex min-h-[44px] items-center text-sm font-semibold text-ink-muted underline decoration-ink/20 underline-offset-4 transition-colors hover:text-ink">Watch the project pitch <span class="ml-1" aria-hidden="true">↗</span></a></div></div>
     </div>
     <div class="gal" role="region" aria-roledescription="carousel" aria-label="Screens through the G2 lens">
       <div class="gal-view">
@@ -204,16 +203,6 @@ body{font-family:Manrope,system-ui,-apple-system,"Segoe UI",Arial,sans-serif}
         <div class="tpls" data-tpl="6"></div>
       </div>
       <div class="cards"><img class="c1" src="img/cards/liq.jpg" alt="Lens alert: BTC long, 3.2% to liquidation. Close 50%, 0.025 BTC" draggable="false"><img class="c2" src="img/cards/loss.jpg" alt="Lens alert: BTC long, ROI minus 18.2%. Add 100 USDT margin" draggable="false"></div>
-    </div>
-  </section>
-  <section class="fam">
-    <div class="wrap">
-      <div>
-        <h2>Stops and <em>take profits.</em></h2>
-        <p>Close to the stop, closed by stop, take profit or liquidation: every step of your exit plan.</p>
-        <div class="tpls" data-tpl="27,17"></div>
-      </div>
-      <div class="cards"><img class="c1" src="img/cards/nearstop.jpg" alt="Lens alert: XRP long, 0.9% to stop" draggable="false"><img class="c2" src="img/cards/tp.jpg" alt="Lens alert: ETH short 0.8% to take profit. Close 50%" draggable="false"></div>
     </div>
   </section>
   <section class="fam">
@@ -307,22 +296,9 @@ body{font-family:Manrope,system-ui,-apple-system,"Segoe UI",Arial,sans-serif}
         <div><b>The G2 lens</b><small>Positions, alerts and trade confirmations.</small></div>
         <div><b>The phone, in the Even app</b><small>Your shortcuts and notifications while the phone app is open.</small></div>
       </div>
-      <div class="cta-slot" data-cta="channels"><div class="max-w-[500px]"><div class="flex flex-wrap gap-2.5"><div class="min-w-0 flex-1 md:min-w-[235px]"><div class="w-full"><a href="#setup-on-g2" class="flex h-12 w-full items-center justify-center gap-2.5 rounded-full px-4 text-[15px] font-semibold transition-colors duration-500 md:h-[52px] md:px-6 bg-ink text-white shadow-soft"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="6.5" cy="14" r="3.5"/><circle cx="17.5" cy="14" r="3.5"/><path d="M10 14h4M3 14l1.5-6M21 14l-1.5-6"/></svg>Set up on G2</a></div></div><a href="sandbox/" class="hidden h-11 min-w-0 flex-1 items-center justify-center gap-2 rounded-full border border-ink/10 bg-white px-3 text-[13px] font-semibold text-ink-muted transition-colors hover:text-ink md:flex md:h-[52px] md:min-w-[235px] md:gap-2.5 md:px-5 md:text-[15px]"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>Try in browser</a></div></div></div>
+      <div class="cta-slot" data-cta="channels"><div class="max-w-[500px]"><div class="flex flex-wrap gap-2.5"><div class="min-w-0 flex-1 md:min-w-[235px]"><div class="w-full"><a href="sandbox/" class="flex h-12 w-full items-center justify-center gap-2.5 rounded-full px-4 text-[15px] font-semibold transition-colors duration-500 md:h-[52px] md:px-6 bg-ink text-white shadow-soft"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>Try in browser</a></div></div><a href="https://github.com/AstralEX1/trade-shortcuts/blob/main/docs/judge-testing.md#local-qr-on-your-own-g2" target="_blank" rel="noopener" class="flex h-12 min-w-0 flex-1 items-center justify-center gap-2 rounded-full border border-ink/10 bg-white px-4 text-[15px] font-semibold text-ink-muted transition-colors hover:text-ink md:h-[52px] md:min-w-[235px] md:gap-2.5 md:px-5 md:text-[15px]"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="6.5" cy="14" r="3.5"/><circle cx="17.5" cy="14" r="3.5"/><path d="M10 14h4M3 14l1.5-6M21 14l-1.5-6"/></svg>Set up on G2</a></div></div></div>
     </div>
     <img class="g2shot" src="img/lens-positions.jpg" alt="Through the G2: three demo positions, BTC long 3.5% from liquidation">
-  </div>
-</section>
-
-<section class="faq" id="setup-on-g2">
-  <div class="wrap">
-    <h2>Set up on G2</h2>
-    <ol class="space-y-3 pl-6">
-      <li>Pair your G2 with the Even Realities app and accept your Trade Shortcuts beta invitation.</li>
-      <li>In the Even Realities app, open <strong>Me → Beta tester</strong> and install <strong>Trade Shortcuts</strong>.</li>
-      <li>In Trade Shortcuts, open <strong>Settings → Connection</strong> and connect to the server provided for your beta.</li>
-      <li>Choose <strong>Send test to G2</strong> in Settings, then tap <strong>OK</strong> on the TEST card on your glasses.</li>
-    </ol>
-    <p class="mt-5"><a class="underline" href="https://github.com/AstralEX1/trade-shortcuts#run-the-demo">Run the desktop simulator</a> · <a class="underline" href="sandbox/">Try in browser</a></p>
   </div>
 </section>
 
@@ -347,9 +323,9 @@ body{font-family:Manrope,system-ui,-apple-system,"Segoe UI",Arial,sans-serif}
 <section class="end" id="get">
   <div class="wrap">
     <img class="ic" src="img/app-icon.svg" alt="">
-    <h2>Switch on your first shortcut. <em>It takes a minute.</em></h2>
+    <h2>Switch on your first shortcut.<br><em>It takes a minute.</em></h2>
     <p>Pick a template, tap Add, then switch it on. Confirm each proposed trade on your glasses.</p>
-    <div class="cta-slot" data-cta="end"><div class="inline-flex flex-col gap-3 mx-auto"><a href="#setup-on-g2" class="btn-shine group inline-flex items-center gap-3 rounded-full bg-ink px-7 py-3.5 text-base font-semibold text-white shadow-soft transition-all hover:bg-[#000000] hover:shadow-strong active:scale-[0.98]"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="6.5" cy="14" r="3.5"/><circle cx="17.5" cy="14" r="3.5"/><path d="M10 14h4M3 14l1.5-6M21 14l-1.5-6"/></svg>Set up on G2</a></div></div>
+    <div class="cta-slot" data-cta="end"><div class="inline-flex flex-col gap-3 mx-auto"><a href="sandbox/" class="btn-shine group inline-flex items-center gap-3 rounded-full bg-ink px-7 py-3.5 text-base font-semibold text-white shadow-soft transition-all hover:bg-[#000000] hover:shadow-strong active:scale-[0.98]"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>Try in browser</a></div></div>
   </div>
 </section>
 </main>

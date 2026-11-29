@@ -8,7 +8,14 @@ import { app, h, isOffline, toast } from './ui.ts'
 let templates: TemplateTile[] | null = null
 let offline = false
 let lastKey = ''
-/** shortcut: the server does not report whether the lens is open, so G2 follows main.ts's #glasses text; read lens-seen from /settings once it is sent */
+
+/** Owner data is in-memory only; a new Hybrid lease must not reuse the prior user's tiles or templates. */
+export function resetHomeCache() {
+  templates = null
+  offline = false
+  lastKey = ''
+}
+
 const g2 = () => (document.getElementById('glasses')?.textContent === 'Glasses connected' ? 'G2' : 'G2 off')
 
 function statusLine(s: api.SettingsPage | null, err: unknown) {
@@ -127,6 +134,7 @@ function useTemplate(t: TemplateTile) {
 
 /** Renders into `el`; called on route enter and every 10 s while home is shown. */
 export async function renderHome(el: HTMLElement, first: boolean) {
+  const epoch = api.sessionEpoch()
   const nav = () => h('div', { class: 'nav nav--home' },
     h('h1', { class: 'title-large' }, 'Shortcuts'),
     h('a', {
@@ -139,6 +147,7 @@ export async function renderHome(el: HTMLElement, first: boolean) {
       h('div', { class: 'grid' }, h('div', { class: 'tile is-loading' }), h('div', { class: 'tile is-loading' })))
   }
   const [tiles, tpl, settings] = await Promise.allSettled([api.listShortcuts(), templates ? Promise.resolve(templates) : api.getTemplates(), api.getAccountSettings()])
+  if (epoch !== api.sessionEpoch()) return false
   const err = tiles.status === 'rejected' ? tiles.reason : null
   offline = !!err && isOffline(err)
   if (tiles.status === 'fulfilled') app.tiles = tiles.value

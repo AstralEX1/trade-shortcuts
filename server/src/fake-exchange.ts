@@ -82,7 +82,6 @@ export class FakeExchange implements Exchange {
 
   async slots(symbol: string) {
     const own = this.list.filter(p => p.symbol === symbol).map(p => ({ positionIdx: p.positionIdx, leverage: p.leverage, size: p.size }))
-    // shortcut: a flat symbol is one one-way slot, no empty hedge slots; add a hedge flag when a test needs one
     return this.read(own.length ? own : [{ positionIdx: 0, leverage: this.leverage[symbol] ?? LEVERAGE, size: 0 }])
   }
 
@@ -121,7 +120,6 @@ export class FakeExchange implements Exchange {
     if (!(qty > 0)) throw rejected(`Bad order qty ${o.qty}`)
     const p = this.find(o.symbol, o.positionIdx)
     if (o.reduceOnly && (!p || p.side === o.side || qty > p.size)) throw rejected('Reduce-only order would not reduce the position (Bybit 110017)')
-    // shortcut: an opposite order without reduceOnly (one-way netting) is not modelled; add it when the server sends one
     if (!o.reduceOnly && p && p.side !== o.side) throw new Error('FakeExchange: opposite order without reduceOnly')
     const price = this.last(o.symbol)
     this.calls.push({ type: 'order', ...o })
@@ -176,7 +174,10 @@ export function demoExchange(now: number): { ex: FakeExchange; stop: () => void 
   const minute = Math.floor(now / 60_000) * 60_000
   ex.candles.SOLUSDT = Array.from({ length: 70 }, (_, i) => ({ start: minute - (70 - i) * 60_000, close: 145, volume: i >= 65 ? 4000 : 1000 }))
   // An hour that wanders into today's price, for Detail's chart.
-  const hour = (to: number, drift: number) => Array.from({ length: 60 }, (_, i) => ({ start: minute - (60 - i) * 60_000, close: to * (1 + drift * (60 - i) / 60 + 0.003 * Math.sin(i / 4)) }))
+  const hour = (to: number, drift: number) => Array.from({ length: 60 }, (_, i) => {
+    const minutesAgo = 59 - i
+    return { start: minute - minutesAgo * 60_000, close: to * (1 + drift * minutesAgo / 59 + 0.003 * Math.sin(minutesAgo / 4)) }
+  })
   ex.candles.BTCUSDT = hour(61800, 0.008)
   ex.candles.ETHUSDT = hour(3080, -0.006)
   ex.list = [
@@ -188,8 +189,17 @@ export function demoExchange(now: number): { ex: FakeExchange; stop: () => void 
     const btc = ex.list.find(p => p.symbol === 'BTCUSDT')
     if (!btc) return
     // Last price slides with the mark, so LAST and MARK conditions both see it.
-    ex.prices.BTCUSDT = Math.max(59700, btc.markPrice - 40)
-    ex.setMark('BTCUSDT', ex.prices.BTCUSDT)
+    const close = Math.max(59700, btc.markPrice - 40)
+    ex.prices.BTCUSDT = close
+    ex.setMark('BTCUSDT', close)
+    const start = Math.floor(ex.now() / 60_000) * 60_000
+    const candles = ex.candles.BTCUSDT
+    const last = candles.at(-1)!
+    if (last.start === start) last.close = close
+    else {
+      candles.push({ start, close })
+      candles.shift()
+    }
   }, 2000)
   return { ex, stop: () => clearInterval(timer) }
 }

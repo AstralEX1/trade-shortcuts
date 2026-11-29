@@ -1,5 +1,5 @@
-/* Phone page tokens and components, docs/trade-shortcuts-spec.md §3–§4. Sizes in rem so text size settings scale the layout.
-   shortcut: lives here, not in app/index.html as §9 says, while index.html holds another session's work; move it there then. */
+
+
 @font-face { font-family: Inter; font-weight: 100 900; font-style: normal; font-display: swap; src: url('./fonts/InterVariable.woff2') format('woff2'); } /* Inter latin subset, SIL OFL; bundled, the WebView may be offline */
 :root {
   color-scheme: light dark;
@@ -78,6 +78,8 @@ body:has(> .phone) { margin: 0; max-width: none; padding: 0; }
 .phone .circle-btn { position: relative; display: flex; flex: none; align-items: center; justify-content: center; width: 44px; height: 44px; border-radius: 50%;
   background: var(--surface); color: var(--text); }
 .phone .circle-btn--glass {
+  width: 56px;
+  height: 56px;
   background: radial-gradient(ellipse at 30% 0%, rgb(255 255 255 / .48), transparent 68%),
     color-mix(in srgb, var(--surface) 55%, transparent);
   -webkit-backdrop-filter: blur(14px);
@@ -99,7 +101,7 @@ body:has(> .phone) { margin: 0; max-width: none; padding: 0; }
   background: #B72432; color: #FFFFFF; font-size: .6875rem; line-height: 1.15; font-weight: 650; box-shadow: 0 0 0 2px var(--surface); }
 
 /* Home */
-.phone .title-large { margin-top: 4px; font-size: 2.125rem; line-height: 2.5rem; font-weight: 700; letter-spacing: -.02em; }
+.phone .title-large { min-width: 0; overflow-wrap: anywhere; margin-top: 4px; font-size: 2.125rem; line-height: 2.5rem; font-weight: 700; letter-spacing: -.02em; }
 .phone .title-section { margin: 24px 0 12px; font-size: 1.5rem; line-height: 2rem; font-weight: 600; letter-spacing: -.02em; }
 .phone .status-line { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-height: 44px;
   font-size: .8125rem; line-height: 1.25rem; color: var(--text-2); }
@@ -159,12 +161,13 @@ body:has(> .phone) { margin: 0; max-width: none; padding: 0; }
 
 /* Editor */
 .phone .screen--editor:not([hidden]) { display: flex; flex-direction: column;
-  min-height: calc(100dvh - 24px - env(safe-area-inset-top) - env(safe-area-inset-bottom)); }
-.phone .editor-fields { container-type: inline-size; padding-bottom: 16px; }
-.phone .editor-actions { position: sticky; z-index: 2; bottom: 0; display: grid; gap: 8px; margin-top: auto;
+  height: calc(100dvh - 24px - env(safe-area-inset-top) - env(safe-area-inset-bottom)); min-height: 0; overflow: hidden; }
+.phone .editor-fields { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; container-type: inline-size; padding-bottom: 16px; }
+.phone .editor-actions { position: sticky; z-index: 2; bottom: 0; display: grid; flex: none; margin-top: auto;
   padding: 8px 0 calc(8px + env(safe-area-inset-bottom)); background: var(--bg); }
 .phone .editor-actions .pill-btn { justify-content: center; font-weight: 650; text-align: center; }
 .phone .editor-actions__note { color: var(--text-2); font-size: .8125rem; line-height: 1.125rem; text-align: center; }
+.phone .editor-actions__note:not(:empty) { margin-bottom: 8px; }
 .phone .title-pill { justify-self: center; display: flex; align-items: center; gap: 8px; max-width: 100%; min-height: 44px; padding: 0 8px;
   font-size: 1.125rem; line-height: 1.5rem; font-weight: 500; letter-spacing: -.01em; }
 .phone .title-pill__text { min-width: 0; overflow-wrap: anywhere; }

@@ -1,6 +1,6 @@
 import { isIPv4 } from 'node:net'
 import {
-  PERSONAL_SYMBOL, personalDecimal, validPersonalPosition, type PersonalBalance, type PersonalPosition,
+  PERSONAL_SYMBOL, personalDecimal, validPositionSnapshot, type PersonalBalance, type PersonalPosition,
 } from '../../shared/personal-wire.ts'
 import { HttpError } from './http.ts'
 import type { Execution } from './types.ts'
@@ -65,7 +65,7 @@ export function personalPosition(account: unknown, positions: unknown, instrumen
     symbol: p.symbol, side: p.side, positionIdx: p.positionIdx, epoch: seq, qty: p.size, markPrice: p.markPrice,
     qtyStep: lot.qtyStep, minQty: lot.minOrderQty, maxQty: lot.maxMktOrderQty, minNotional: lot.minNotionalValue,
   } as PersonalPosition
-  if (!validPersonalPosition(position)) throw new HttpError(422, 'Position size or exchange limits fall outside the pilot')
+  if (!validPositionSnapshot(position)) throw new HttpError(422, 'Invalid Testnet position or instrument limits')
   return position
 }
 

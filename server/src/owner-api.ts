@@ -1,8 +1,9 @@
 import { createApiHandler, HttpError } from './http.ts'
 import { createNotifier } from './notify.ts'
-import { STARTER_RULES } from './registry.ts'
+import { STARTER_RULES, TEMPLATES, type Template } from './registry.ts'
 import { createSession } from './session.ts'
 import type { Store } from './store.ts'
+import { personalRuleSupported } from './personal-rules.ts'
 import type { Exchange } from './types.ts'
 import type { HybridMarket, HybridPrivateReads } from './hybrid-reads.ts'
 
@@ -14,16 +15,22 @@ const offline: Exchange = {
   placeOrder: paused, cancelOrder: paused, order: paused,
 }
 
+const liquidation = TEMPLATES.find(template => template.id === 'tpl_6')!
+const personalTemplates: Template[] = [{
+  ...liquidation, sub: 'Near liquidation · full close',
+  draft: { ...liquidation.draft, action: { type: 'CLOSE_POSITION', percent: '100' } },
+}]
+
 export function ownerApi(
-  store: Store, clock: () => number, active: () => boolean, market?: HybridMarket, reader?: HybridPrivateReads,
+  store: Store, clock: () => number, active: () => boolean, market?: HybridMarket, reader?: HybridPrivateReads, personal = false,
 ) {
-  store.seed(STARTER_RULES)
+  if (!personal) store.seed(STARTER_RULES)
   const notifier = createNotifier({ store, clock })
   const session = createSession({ ...offline, ...market, ...reader }, store, clock, notifier.route, !!reader)
   const handle = createApiHandler({
     session, store, notifier, token: '',
     source: reader ? 'Shared Testnet account · notification monitoring' : 'Testnet · monitoring paused',
-  }, { active })
+  }, { active, ...(personal && { supports: personalRuleSupported, templates: personalTemplates }) })
   let reading: Promise<void> | undefined
   let readAt = -Infinity
   const refresh = () => {
@@ -36,6 +43,7 @@ export function ownerApi(
     return next
   }
   return {
+    store,
     async handle(req: Parameters<typeof handle>[0], res: Parameters<typeof handle>[1]) {
       if (req.method === 'GET' && /^\/api\/(?:state|notifications|positions|orders\/open)(?:\?|$)/.test(req.url ?? '')) await refresh()
       return handle(req, res)

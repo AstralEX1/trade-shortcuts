@@ -236,7 +236,7 @@ A match records the shortcut version, target, reason, matched conditions, priori
 
 What the screens need from these records:
 - **History** shows one line per alert: action label, time, target and reason ("BTCUSDT long · liquidation distance 3.2%", or "Voice: protect all"), and its last status: `Submitted · waiting for fill`, `Filled · 0.025 BTC at 88,412.0`, `Dismissed on Even G2`, `Expired · not confirmed within 30 s`, `Skipped · partial stop orders on this position`, `Simulation · nothing sent to Bybit`. So an alert records each delivery channel it reached (`glasses`, `app`), a dismissal records where it came from (`glasses` or `app`), and a skip stores its reason code.
-- **Lens alert** shows the target, the strongest matching reason (§5 rank) with its observed value, the proposal's resolved terms (§6) and the place in the queue (`1/2`). Queue order: Close, Set/Move stop, Add margin, Cancel (critical first within the group), then Set take profit, then Notify, then Open and Increase; oldest first within a group.
+- **Lens alert** shows the target, the strongest matching reason (§5 rank) with its observed value, the proposal's resolved terms (§6) and the place in the queue (`1/2`). Queue order: Close → Set/Move stop → Add margin → Cancel. Within that first group, Critical precedes Normal; ties follow action order, then age. Then Set take profit → Notify → Open/Increase, oldest first within each action group.
 - **Refreshed** (`NEW` on the lens): when step 3 below replaces a proposal, the new one carries `supersedes: <old id>`; a tap that saw the old terms does nothing.
 - **Test alert** (`TEST` on the lens, `Simulation` in History): `simulated: true` on the alert and its proposal; confirming it ends in "Test only · nothing was sent", and the execution path stops before the exchange adapter. A test that the adapter can reach is a bug: cover it with a test.
 - **Result** reads from executions: filled qty, average price, what is still open ("Still open 0.025 BTC"), or Bybit's reason on a rejection.
@@ -301,7 +301,7 @@ The Bybit client uses authenticated REST and accepts the HTTPS demo and testnet 
 | Key permissions | `/v5/user/query-api` |
 | Order and position changes | `/v5/order/create`, `/v5/order/cancel`, `/v5/position/trading-stop`, `/v5/position/add-margin`, `/v5/position/set-leverage` |
 
-For a hosted paper-only server, `PUBLIC_DEMO=1` requires the fake adapter and disables transcription. The phone’s normal state poll does not mark a lens as present. A connected client with the lens in use sends `GET /state?client=lens`.
+For a hosted paper-only server, `PUBLIC_DEMO=1` permits anonymous API requests, requires the fake adapter, and disables transcription. Private deployments continue to require their bearer token. The phone’s normal state poll does not mark a lens as present. A connected client with the lens in use sends `GET /state?client=lens`.
 
 The symbol picker pages through tradable USDT perpetuals. The account open-order snapshot currently reads the first page. [Adapter](../server/src/bybit.ts)
 

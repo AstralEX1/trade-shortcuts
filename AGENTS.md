@@ -4,12 +4,12 @@ Trading rules built on a phone page and answered on Even Realities G2 glasses, f
 
 ## Hybrid Lite development
 
-The [target architecture](docs/hybrid-lite.md) is the authority for new work. Follow the [implementation plan and installed-device gates](docs/hybrid-lite-plan.md). The server/phone/lens specs below describe the existing product. Phase 2 session and onboarding work is approved without access to glasses. Installed iOS, Android and G2/R1 execution evidence is still required to qualify the trading path.
+The [target architecture](docs/hybrid-lite.md) is the authority for new work. Follow the [implementation plan and installed-device gates](docs/hybrid-lite-plan.md). The server/phone/lens specs below describe the existing product. Local Hybrid development and fixture verification are authorized. Installed iOS, Android and G2/R1 execution evidence is still required to qualify the trading path.
 
 - Official modes are Personal Testnet (in-memory phone HMAC signer) and Try Demo (Cloud signer for one shared Bybit Testnet account). Both target only `api-testnet.bybit.com`. Keep paper trading in browser/developer fixtures.
 - Personal secrets never reach Cloud, logs, browser preferences or bridge storage. The API key identifier, private financial data and short-lived signatures may reach the restricted relay. Never provide arbitrary signing or forwarding.
 - Cloud computes rules and proposals. The plugin renders the exact terms, confirms on G2 and revalidates before a Personal write signature. Scope user records to the owner and serialize conflicting writes by real exchange account. Plan Try Demo for one judge using the existing executor. Journal each write before dispatch and reconcile from exchange evidence.
-- Phase 2 uses `npm run hybrid:server` with a fresh journal and server-selected owner databases. Keep active and rotating resume capabilities in memory. Joining Try Demo reads the operator account. Capped Demo execution belongs to Phase 3.
+- The Hybrid pilot uses `npm run hybrid:server` with a fresh journal and server-selected owner databases. Keep active and rotating resume capabilities in memory. Try Demo uses a capped full close of an operator-prepared Testnet position. Personal uses signed position snapshots to evaluate liquidation-distance rules for full reduce-only BTCUSDT closes.
 - Pause private-dependent monitoring when the signer or fresh data is unavailable. Treat physical confirmation, secure storage and background behavior as installed-device gates. Keep Mainnet blocked.
 
 ## Run the demo

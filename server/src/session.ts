@@ -22,7 +22,6 @@ export type Command = keyof typeof PHRASE
 export type Session = {
   tick(): Promise<void>
   state(): SessionState
-  /** The only way to trade: `idempotencyKey` comes from the client, a resend gets the same execution back. */
   confirm(proposalId: string, idempotencyKey: string): Promise<ConfirmResult>
   dismiss(proposalId: string, by: Channel): Reply
   /** Open on the lens: the size and leverage chosen from the card's picks. A fresh proposal with those terms replaces it. */
@@ -30,7 +29,7 @@ export type Session = {
   /** Raises the proposals of the shortcut whose phrase was said. Nothing runs until a tap. */
   voice(text: string): Promise<Reply>
   /** Glasses menu: seeded protect, lock and close. `at` keeps one position and the toast says "close position". */
-  command(kind: Command, at?: { symbol: string; positionIdx: number }): Promise<Reply>
+  command(kind: Command, at?: { symbol: string; positionIdx: number }, source?: 'voice'): Promise<Reply>
   /** Editor · Options · Test: a simulated alert and proposal on the first target (§9). */
   test(shortcutId: string): Promise<Reply & { alertId?: string; proposalId?: string }>
   /** Editor: what a draft matches now ("3 now") and each condition's value per target. */
@@ -48,7 +47,6 @@ export type Route = (alert: AlertRecord) => Channel[]
 
 const SLOW_POLL_MS = 10_000
 const TOAST_MS = 5_000
-// shortcut: past this a flood drops its oldest waiting toast; trigger policies stop most floods
 const MAX_TOASTS = 4
 /** An input older than this is UNKNOWN, and the lens says the data is stale. */
 const STALE_MS = 15_000
@@ -72,7 +70,7 @@ const opens = (a: Action): a is Extract<Action, { type: 'OPEN_LONG' | 'OPEN_SHOR
 
 /** The exchange state one resolution reads. */
 type Ctx = { positions: Position[]; orders: Order[]; balance: Balance | null; tickers: Record<string, Ticker> }
-type Why = { reason: string; matched: string[]; type?: ConditionType; voice?: boolean; simulated?: boolean }
+type Why = { reason: string; matched: string[]; type?: ConditionType; voice?: boolean; manual?: boolean; simulated?: boolean }
 
 /** §5: absence is true only when verified; partial stops are a configuration the engine does not read. */
 function protection(p: Position, orders: Order[], kind: 'StopLoss' | 'TakeProfit'): Protection {
@@ -80,7 +78,6 @@ function protection(p: Position, orders: Order[], kind: 'StopLoss' | 'TakeProfit
   if (mine.some(o => o.stopOrderType === `Partial${kind}`)) return { state: 'partial' }
   const level = kind === 'StopLoss' ? p.stopLoss : p.takeProfit
   if (!level) return { state: 'none' }
-  // shortcut: Bybit's default trigger (last price) when the full-mode stop order is not listed; check the listing on Demo
   return { state: 'set', price: level, triggerBy: TRIGGER_BY[mine.find(o => o.stopOrderType === kind)?.triggerBy ?? ''] ?? 'LAST' }
 }
 
@@ -119,7 +116,6 @@ export function createSession(ex: Exchange, store: Store, clock: () => number = 
   const volumes = new Map<string, { at: number; candles: Candle[] }>()
   const charts = new Map<string, { at: number; candles: Candle[] }>()
   const epochs = new Map(Object.entries(store.epochs()))
-  // shortcut: in memory, so a restart between the tap and the fill leaves that one without a receipt; store `before` on the execution if that matters
   const receipts = new Map<string, { before?: Position; epoch?: string; at: number }>()
   const toasts: { text: string; alertId?: string }[] = []
   let headSince = 0
@@ -140,8 +136,6 @@ export function createSession(ex: Exchange, store: Store, clock: () => number = 
   }
   const ctxNow = (): Ctx => ({ positions, orders, balance, tickers })
   const routeOf: Route = route ?? (a => (a.delivery.glasses ? ['glasses'] : []))
-
-  // ── targets and facts ───────────────────────────────────
 
   /** The position's lifecycle: a new one starts when it opens or flips side, so a reopened position is not the old one. */
   const epochOf = (p: Position) => {
@@ -171,9 +165,6 @@ export function createSession(ex: Exchange, store: Store, clock: () => number = 
         return [ord(s.orderId, s.symbol, o)]
       }
       case 'ALL_ORDERS': {
-        // Every open plain order (stops and take profits excluded), and the filled ones that left the open list, so a fill
-        // and a later tap still find their order. shortcut: only orders seen open in a poll; a market order fills before
-        // the next poll and is skipped, read the execution's closedSize if market entries should count too.
         const open = os.filter(o => !isTpsl(o) && o.leavesQty > 0)
         const gone = new Map(recentFills.flatMap(f => {
           const o = known.get(f.orderId)
@@ -234,8 +225,6 @@ export function createSession(ex: Exchange, store: Store, clock: () => number = 
   }
   const detailOf = (rule: ShortcutRule, note?: string) => [titleOf(rule), note].filter(Boolean).join(' · ')
 
-  // ── alerts and proposals ────────────────────────────────
-
   function alertStatus(a: AlertRecord, p?: Proposal): string {
     if (a.skip) return `Skipped · ${a.skip.reason}`
     if (a.simulated) return 'Simulation · nothing sent to Bybit'
@@ -264,8 +253,10 @@ export function createSession(ex: Exchange, store: Store, clock: () => number = 
         return { alert, proposal, error: 'Could not read Bybit, try again' } // nothing saved: the next tick tries again
       }
       // A phrase or the menu asking for what a card already asks: that card answers it, a second one would ask twice.
-      const same = r.ok && why.voice && store.pendingProposals().find(q =>
-        q.targetKey === t.key && !q.simulated && sameTerms(q.terms, r.terms)
+      const same = r.ok && (why.voice || why.manual) && store.pendingProposals().find(q =>
+        q.targetKey === t.key && !q.simulated
+        && sameTerms(q.terms, r.terms.type === 'order' && q.terms.type === 'order'
+          ? { ...r.terms, orderLinkId: q.terms.orderLinkId } : r.terms)
         && (q.terms.type !== 'notify' || (q.shortcutId === rule.id && q.version === rule.version)))
       if (same) return { alert, proposal: same }
       if (!r.ok) alert.skip = { code: r.code, reason: r.reason }
@@ -277,7 +268,7 @@ export function createSession(ex: Exchange, store: Store, clock: () => number = 
           who: t.label, why: why.reason, reasonType: why.type,
           detail: detailOf(rule, r.note), question: r.question, createdAt: now, expiresAt: now + lifetimeMs(rule),
           alertId: alert.id, shortcutId: rule.id, version: rule.version, targetKey: t.key, epoch: t.epoch, terms: r.terms,
-          simulated: !!why.simulated, voice: why.voice, priority: alert.priority, status: 'PENDING',
+          simulated: !!why.simulated, voice: why.voice, manual: why.manual, priority: alert.priority, status: 'PENDING',
           ...(opens(a) && (a.sizes.length > 1 || a.leverages.length > 1) && { picks: { sizes: a.sizes.map(Number), leverages: a.leverages.map(Number) } }),
         }
       }
@@ -346,7 +337,7 @@ export function createSession(ex: Exchange, store: Store, clock: () => number = 
       const c = await check(p, { positions: ps, orders: os, balance: bal, tickers: { [p.terms.symbol]: tk } })
       if (!c.ok) return { ok: false, message: c.reason }
       const pass = { ok: true as const, openLeverage: opens(c.rule.action) && p.terms.type === 'order' ? p.terms.leverage : undefined }
-      if (p.voice) return pass // the phrase was the trigger, its conditions were never checked
+      if (p.voice || p.manual) return pass // the command was the trigger
       const { logic, items: original } = c.rule.conditions
       const items = asStates(original)
       if (!items.length) return pass
@@ -358,8 +349,6 @@ export function createSession(ex: Exchange, store: Store, clock: () => number = 
       return g.verdict === 'TRUE' ? pass : { ok: false, message: g.verdict === 'FALSE' ? 'the condition no longer holds' : 'could not check the condition' }
     },
   })
-
-  // ── the poll ────────────────────────────────────────────
 
   async function tick() {
     const now = clock()
@@ -441,14 +430,12 @@ export function createSession(ex: Exchange, store: Store, clock: () => number = 
     for (const f of fresh) {
       if (!f.closedBy || now - f.time > STALE_MS) continue
       const side = f.side === 'Buy' ? 'Sell' : 'Buy' // a close trades against the position
-      // shortcut: a liquidation's order is not listed, so its slot is the one this side held; hedge mode with both sides of one symbol is fine, two slots of one side cannot happen
       const idx = known.get(f.orderId)?.positionIdx ?? [0, 1, 2].find(i => before.get(`${f.symbol}:${i}`)?.startsWith(`${side}:`))
       const epoch = idx === undefined ? undefined : before.get(`${f.symbol}:${idx}`)
       if (!epoch?.startsWith(`${side}:`)) continue // opened and closed between two polls: no position to name
       closes.set(`pos:${f.symbol}:${idx}:${epoch}`, { by: f.closedBy, orderId: f.orderId, price: f.price, symbol: f.symbol, side, idx: idx!, epoch })
     }
     for (const o of orders) known.set(o.orderId, o)
-    // shortcut: forgets the oldest orders past 1000; keep only ORDER-scope ones if a trader keeps more
     while (known.size > 1000) known.delete(known.keys().next().value!)
 
     await executor.reconcile(recentFills, positions)
@@ -458,7 +445,7 @@ export function createSession(ex: Exchange, store: Store, clock: () => number = 
       const e = store.execution(id)
       if (!e || e.status === 'REJECTED' || e.status === 'SIMULATED' || now - r.at > RECEIPT_TTL_MS) { receipts.delete(id); continue }
       const partial = e.status === 'PARTIALLY_FILLED'
-      if ((partial ? !!e.receipt : e.status !== 'FILLED' && e.status !== 'APPLIED') || e.updatedAt >= now) continue
+      if ((partial ? !!e.receipt : e.status !== 'FILLED' && e.status !== 'APPLIED' && e.status !== 'PARTIALLY_FILLED_CANCELLED') || e.updatedAt >= now) continue
       const t = e.terms
       const after = t.type === 'cancel' || t.type === 'notify' ? undefined : positions.find(p => p.symbol === t.symbol && p.positionIdx === t.positionIdx)
       // Bybit updates its position timestamp on every fill, so compare the tracked lifecycle instead.
@@ -504,7 +491,6 @@ export function createSession(ex: Exchange, store: Store, clock: () => number = 
     // The engine: every enabled shortcut with conditions, on every target of its scope. Voice-only ones are never evaluated.
     const waiting = new Set(store.pendingProposals().filter(p => !p.simulated).map(p => `${p.shortcutId}:${p.targetKey}`))
     const failed = new Set<string>()
-    // shortcut: trigger_state keeps a row per rule and position epoch for good; prune closed epochs if the table grows
     for (const rule of rules) {
       try {
         if (!rule.conditions.items.length) continue
@@ -547,19 +533,21 @@ export function createSession(ex: Exchange, store: Store, clock: () => number = 
     return store.pendingProposals().filter(p => p.expiresAt > now).sort(queueOrder)
   }
 
-  async function voice(text: string, at?: { symbol: string; positionIdx: number }, said?: string): Promise<Reply> {
+  async function voice(text: string, at?: { symbol: string; positionIdx: number }, said?: string, manual = false): Promise<Reply> {
     const reply = (message: string) => { say(message, { first: true }); return { ok: false, message } }
     if (!normalizePhrase(text)) return reply('Heard nothing')
     const rule = matchShortcut(text, store.listShortcuts().filter(r => r.enabled))
     if (!rule) return reply(`No shortcut for "${text}"`)
+    const heard = said ?? rule.voicePhrase!
+    const reason = manual ? (heard.startsWith('close') ? (at ? 'Manual close' : 'Manual close all') : `Manual: ${heard}`) : `Voice: ${heard}`
     let n = 0
     for (const t of targetsOf(rule, positions, orders)) {
       if (at && (t.position?.symbol !== at.symbol || t.position.positionIdx !== at.positionIdx)) continue
-      if ((await raise(rule, t, { reason: `Voice: ${rule.voicePhrase}`, matched: [], voice: true }, ctxNow())).proposal) n++
+      if ((await raise(rule, t, { reason, matched: [], voice: !manual, manual }, ctxNow())).proposal) n++
     }
-    const heard = said ?? rule.voicePhrase
-    if (!n) return reply(`Heard "${heard}" · nothing to change`)
-    return { ok: true, message: `Heard "${heard}" · ${n} proposal${n > 1 ? 's' : ''}` }
+    const label = manual ? heard[0].toUpperCase() + heard.slice(1) : `Heard "${heard}"`
+    if (!n) return reply(`${label} · nothing to change`)
+    return { ok: true, message: `${label} · ${n} proposal${n > 1 ? 's' : ''}` }
   }
 
   return {
@@ -650,7 +638,7 @@ export function createSession(ex: Exchange, store: Store, clock: () => number = 
 
     voice: text => voice(text),
     // Close of one position matches the "close all" seed, then keeps that position. The toast names that one position.
-    command: (kind, at) => voice(PHRASE[kind], at, kind === 'close' && at ? 'close position' : undefined),
+    command: (kind, at, source) => voice(PHRASE[kind], at, kind === 'close' && at ? 'close position' : undefined, source !== 'voice'),
 
     async test(shortcutId) {
       const rule = store.getShortcut(shortcutId)

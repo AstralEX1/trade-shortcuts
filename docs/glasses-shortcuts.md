@@ -8,11 +8,12 @@ Status: built in `app/src/view.ts` + `app/src/main.ts` (Main with `▶`, Detail 
 
 ## 1. What each screen answers
 
-Enable **Quiet mode** under Settings → On your glasses to make the status and nearest liquidation risk the root screen. Tap to open the position list. Double-tap from the list to return to Quiet mode, or from Quiet mode to open the host exit dialog. The quiet screen shows connection and freshness problems in place of the risk figure. Proposals and results appear above either root screen.
+The glasses start with a clear display between alerts. Tap to open positions and check connection or data freshness. Double-tap from the list to return to the clear display, or from the clear display to open the host exit dialog. Enable **Positions always on** under Settings → On your glasses to keep the position list visible. The browser Sandbox defaults to **Positions always on**. Proposals and results appear in both modes.
 
 | Screen | The one question | Answer on the lens | Next |
 |---|---|---|---|
-| Main | How are my positions? | header-less table: position, price, ROI, a flag only when in trouble | swipe, tap |
+| Clear | Has anything triggered? | empty display between alerts | tap to open positions, double tap to exit |
+| Main | How are my positions? | header-less table: position, price, ROI, a flag only when in trouble | swipe, tap, double tap |
 | Detail | How is this position doing? | coin and side big, leverage under; PnL as big; stop and liquidation distance; the last hour with entry and stop named on it | swipe, tap, double tap |
 | Alert | What fired, and what will a tap do? | framed notification with an icon, choices below the frame | swipe, tap |
 | Review | What exactly am I opening? | qty, notional, leverage, margin, stop | swipe, tap |
@@ -23,7 +24,8 @@ The contextual menu offers Protect all, Lock profits and Pause/Resume cards. Mai
 ## 2. Flow
 
 ```text
-Main ──tap──▶ Detail ──swipe──▶ next position's Detail
+Clear ──tap──▶ Main ──tap──▶ Detail ──swipe──▶ next position's Detail
+  ▲             └─double tap──▶ Clear
  ▲              ├─tap──▶ close card, Dismiss first, then the same path as an alert
  ▲              └─double tap──▶ Main, cursor on the same position
 Main ──rule fires──▶ Alert ──tap action──▶ Sent ──▶ Filled / Rejected / Unknown ──OK──▶ next Alert or Main
@@ -35,7 +37,7 @@ Main ──rule fires──▶ Alert ──tap action──▶ Sent ──▶ Fi
                       └─ time runs out / position or rule changed ──▶ Expired (Dismiss only)
 ```
 
-- One alert at a time. Queue order: Close, Set or Move stop, Add margin, Cancel order first, critical before the rest; then Set take profit; then Notify; Open and Increase last. Oldest first within a group. The frame shows the place: `1/2`.
+- One alert at a time. Queue order: Close → Set or Move stop → Add margin → Cancel order. Within that first group, Critical precedes Normal; ties follow action order, then age. Then Set take profit → Notify → Open and Increase, oldest first within each action group. The frame shows the place: `1/2`.
 - A rule that matches several positions raises one alert per position, each naming its own position.
 - OR rules raise one alert; the second line shows the strongest reason (liquidation beats ROI).
 - A new alert ignores taps for 1 s (`CARD_SETTLE_MS`), so a tap meant for the previous one cannot answer it. `Dismiss` is first and selected anyway.
@@ -74,7 +76,7 @@ detail:          # text 3, image 4 (the limit); after the ticker apps: one big l
   - {name: lev,    type: text, x: 16,  y: 56,  w: 272, h: 32,  brightness: 3}                 # 0.05 BTC · 10×; takes the input
   - {name: pnl,    type: image, x: 320, y: 12,  w: 240, h: 44}                                 # "PNL: −$26", same bold as the title
   - {name: table,  type: text, x: 320, y: 56,  w: 240, h: 32,  brightness: 3}                 # stop −1.9% · liq −4.0% (distance from the mark); nothing for a missing stop
-  - {name: chart0, type: image, x: 16,  y: 96,  w: 272, h: 144}                                # the hour; entry dotted, stop dashed, each named with its price at the right by the last price; −1h and now (chartPng)
+  - {name: chart0, type: image, x: 16,  y: 96,  w: 272, h: 144}                                # the hour; entry dotted, stop dashed, each named with its price; time of the last candle (chartPng)
   - {name: chart1, type: image, x: 288, y: 96,  w: 272, h: 144}
   - hint                                                                                          # tap: close · double tap: back, and 2/3 at the right
 alert:           # text 6, image 1
@@ -99,7 +101,7 @@ review:          # text 5, image 1
 - The only frame is the notification. Selection is `>` plus brightness 4; the other choice is one level dimmer (3). A swipe moves `>` with two text updates (content and `textColor`), no page rebuild.
 - Screens with one choice (Expired, results) keep it in `opt1`; Sent has none.
 - The icon is a 48 × 48 PNG (2 px stroke on the 24 grid, scaled ×2). It arrives after the text; a failed transfer leaves a complete alert.
-- Detail, after even-g2-crypto-ticker and g2-kit's Kpi: coin and side big top left, size and leverage under it (`0.05 BTC · 10×`); PnL as big top right (`PNL: +$50`), the stop and liquidation distances from the mark under it. A missing stop says nothing. Under them the last hour as a plain line. Entry (dim, dotted) and stop (dashed) are named with their prices at the right, next to the bright last price; liquidation joins only within 1% of the last price. A level stretches the scale by up to 1.5 hour-ranges (or 1% of the price, if wider); past that it is pinned: its label with ↑ or ↓ at the edge and no line, so a far stop never flattens the hour. All chart labels share one precision taken from the scale; crowded labels stay centred on their lines. Distances in the text line keep two decimals under 1%. `−1h` / `now` below. No grid, no price axis, no time ticks. Take profit, ROI, the shortcuts count and the balance stay on the phone. The chart is read at most once a minute and sent last; if it fails, the independently rendered PnL and distance fields can still display. The title and PnL are pictures: if one fails the lens shows size and leverage without the coin, or no PnL, until the next draw. PnL is resent whenever its rounded text changes.
+- Detail, after even-g2-crypto-ticker and g2-kit's Kpi: coin and side big top left, size and leverage under it (`0.05 BTC · 10×`); PnL as big top right (`PNL: +$50`), the stop and liquidation distances from the mark under it. A missing stop says nothing. Under them the last hour as a plain line. Entry (dim, dotted) and stop (dashed) are named with their prices at the right, next to the bright last price; liquidation joins only within 1% of the last price. A level stretches the scale by up to 1.5 hour-ranges (or 1% of the price, if wider); past that it is pinned: its label with ↑ or ↓ at the edge and no line, so a far stop never flattens the hour. All chart labels share one precision taken from the scale; crowded labels stay centred on their lines. Distances in the text line keep two decimals under 1%. `−1h` and the last candle’s local time below. The last price on the chart can lag the mark used for the position distances. Take profit, ROI, the shortcuts count and the balance stay on the phone. The chart is read at most once a minute and sent last; if it fails, the independently rendered PnL and distance fields can still display. The title and PnL are pictures: if one fails the lens shows size and leverage without the coin, or no PnL, until the next draw. PnL is resent whenever its rounded text changes.
 - Detail's PnL reads `PNL: +$…` for zero or gains and `PNL: −$…` for losses. Absolute values below 10 show tenths, values from 10 show whole units, and values from 10,000 use thousands (one decimal below 100k, whole thousands thereafter).
 - Main sorts rows by liquidation distance, closest first. The selection (`▶`, brightness 4) moves with two text updates (cur and name), no rebuild, and follows the position, not the row number, when the order changes. The coin quantity sits at the right of the name (`0.05`, `81.3M` when the full number does not fit). More than 5 positions: pages of 4 plus a `▼ 1–4 of 7` row, swiped. A swipe on Detail changes the position by text updates too. Cells cut with `…` (`1000PEPE sh…`).
 
@@ -142,8 +144,8 @@ Review hint: `swipe: choose · tap: dismiss · double tap: back`, `tap: confirm`
 | Unavailable | hourglass | `Bybit data is stale` | `> Dismiss` |
 | Refreshed | same icon | queue shows `NEW`; size in `opt2` updated | the tap that saw the old size does nothing |
 | Test alert | same icon | queue shows `TEST` | the tap ends in `Test only · nothing was sent` |
-| Stale exchange data | — | Main top line bright: `Bybit data stale since 14:02 · retrying` | table stays, every column at brightness 2 |
-| Server unreachable | — | Main top line bright: `No connection to your server · retrying` | table hidden, no alert drawn |
+| Stale exchange data | — | Main top line bright: `Bybit data stale since 14:02 · retrying` | table stays, every column at brightness 2; clear mode stays blank |
+| Server unreachable | — | Main top line bright: `No connection to your server · retrying` | table hidden, no alert drawn; clear mode stays blank |
 | No positions | — | Main top line: `Bybit Demo · no open positions` | table empty |
 
 The result follows the server execution. Stop, margin and cancel operations can report Applied, while orders progress through acknowledgement and fill states. `Sent` is never shown as `Filled`.

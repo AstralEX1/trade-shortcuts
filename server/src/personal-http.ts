@@ -1,7 +1,7 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { createServer } from 'node:http'
 import {
-  PERSONAL_BALANCE_INTERVAL_MS, PERSONAL_FRESH_MS, PERSONAL_KEY_ID, PERSONAL_ORDER_REF, PERSONAL_PREFIX, PERSONAL_REVIEW_MS, PERSONAL_SYMBOL, PERSONAL_WINDOW_MS,
+  PERSONAL_BALANCE_INTERVAL_MS, PERSONAL_FRESH_MS, personalDecimal, PERSONAL_KEY_ID, PERSONAL_ORDER_REF, PERSONAL_PREFIX, PERSONAL_REVIEW_MS, PERSONAL_SYMBOL, PERSONAL_WINDOW_MS,
   encodeOperation, personalClose, samePersonalPosition, validPersonalPosition,
   OWNER_API_PREFIX, type PersonalEnvelope, type PersonalMonitorResult, type PersonalOperation, type PersonalReceipt, type PersonalReview, type PersonalSnapshot,
 } from '../../shared/personal-wire.ts'
@@ -10,6 +10,7 @@ import { HttpError, readBody, send } from './http.ts'
 import { createPersonalBybit, PersonalBybitError, PersonalRequestNotSent, type PersonalRequest } from './personal-bybit.ts'
 import { bestPersonalOrderEvidence, personalBalance, personalPosition, validOrderId, verifyPersonalKey } from './personal-state.ts'
 import { ownerApi } from './owner-api.ts'
+import { evaluatePersonalRules, personalRuleMatches, personalRuleSupported } from './personal-rules.ts'
 import type { createStore } from './store.ts'
 import type { Execution, Proposal } from './types.ts'
 import type { DemoSigner } from './demo-snapshot.ts'
@@ -36,7 +37,7 @@ const fields = (body: Body, ...names: string[]) => {
 }
 const walletOp = { kind: 'wallet' } as const
 const positionOps = [{ kind: 'accountInfo' }, { kind: 'positions', symbol: PERSONAL_SYMBOL }] as const
-const terminal = (e: Execution) => e.terminal === true || e.status === 'FILLED' || e.status === 'REJECTED'
+const terminal = (e: Execution) => e.terminal === true || e.status === 'FILLED' || e.status === 'REJECTED' || e.status === 'PARTIALLY_FILLED_CANCELLED'
 const reconcilable = (e: Execution) =>
   !terminal(e) && (e.status === 'ACKNOWLEDGED' || e.status === 'PARTIALLY_FILLED' || e.status === 'UNKNOWN')
 
@@ -73,7 +74,7 @@ export function createPersonalServer(o: {
   const fresh = new Map<string, { at: number; keyDigest: string }>()
   let budgetSince = clock()
   let admissions = 0
-  let requests = 0
+  const budgets = new Map<string, { browse: number; monitor: number; review: number; reconcile: number }>()
   let demoRead: ReturnType<DemoSigner['read']> | undefined
   let nextDemoRead = 0
   let demoRecovery: { id: string; nextAt: number } | undefined
@@ -86,6 +87,13 @@ export function createPersonalServer(o: {
   for (const e of store.openExecutions()) {
     if (e.status === 'SUBMITTING') save(e, { status: 'UNKNOWN', message: 'Relay restarted during submission' })
     if (e.status === 'AUTHORIZED' || e.status === 'VALIDATING') save(e, { status: 'REJECTED', message: 'Review expired on restart' })
+  }
+
+  function charge(owner: string, lane: 'browse' | 'monitor' | 'review' | 'reconcile') {
+    const budget = budgets.get(owner) ?? { browse: 0, monitor: 0, review: 0, reconcile: 0 }
+    budgets.set(owner, budget)
+    const limits = { browse: 120, monitor: 80, review: 60, reconcile: 90 }
+    if (++budget[lane] > limits[lane]) throw new HttpError(429, 'Session request budget exhausted')
   }
 
   function issue(spec: Omit<Ticket, 'id' | 'at'>) {
@@ -113,7 +121,7 @@ export function createPersonalServer(o: {
     if (!e && status === 'PENDING' && p.expiresAt <= clock()) status = 'EXPIRED'
     if (status === 'PENDING' || status === 'APPLIED' || status === 'SIMULATED') throw missing()
     return {
-      id: e?.id ?? p.id, proposalId: p.id, orderLinkId: p.terms.orderLinkId, requestedQty: p.terms.qty, status,
+      id: e?.id ?? p.id, proposalId: p.id, orderLinkId: p.terms.orderLinkId, requestedQty: p.terms.qty, ruleTitle: p.title, status: status === 'PARTIALLY_FILLED_CANCELLED' ? 'PARTIALLY_FILLED' : status,
       terminal: e ? terminal(e) : true, filledQty: e?.filledQty ?? 0, avgPrice: e?.avgPrice ?? 0,
       ...(e?.orderId && { orderId: e.orderId }), updatedAt: e?.updatedAt ?? p.createdAt,
       detail: e?.message ?? '',
@@ -149,10 +157,11 @@ export function createPersonalServer(o: {
     }
   }
 
-  function makeReview(owner: string, accountId: string, snapshot: PersonalSnapshot) {
+  function makeReview(owner: string, accountId: string, snapshot: PersonalSnapshot, rule?: PersonalReview['rule']) {
     if (!snapshot.position || !validPersonalPosition(snapshot.position)) {
       throw new HttpError(422, 'A one-way BTCUSDT position within the Testnet size cap is required')
     }
+    if (!validPersonalPosition(snapshot.position)) throw new HttpError(422, 'Position size or limits prevent a pilot close')
     if (store.openExecutions().some(e => e.exchangeAccountId === accountId && !terminal(e))) throw new HttpError(409, 'Resolve the previous execution in History first')
     for (const [id] of reviews) {
       const before = store.proposal(id)
@@ -162,7 +171,7 @@ export function createPersonalServer(o: {
       }
     }
     const id = randomUUID()
-    const review: PersonalReview = { id, orderLinkId: 'hl-' + randomBytes(16).toString('hex'), expiresAt: clock() + PERSONAL_REVIEW_MS,
+    const review: PersonalReview = { id, orderLinkId: 'hl-' + randomBytes(16).toString('hex'), expiresAt: clock() + PERSONAL_REVIEW_MS, ...(rule && { rule }),
       snapshot: { ...snapshot, position: snapshot.position } }
     const p = snapshot.position
     const order = personalClose(review)
@@ -170,13 +179,13 @@ export function createPersonalServer(o: {
     store.transaction(() => {
       store.saveAlert({
         id, shortcutId: owner, version: 1, targetKey: p.symbol + ':0:' + p.epoch,
-        target: p.symbol, title: snapshot.canTrade ? DEMO_CLOSE_TITLE : 'Personal Testnet close', actionType: 'CLOSE_POSITION', reason: 'Manual review',
+        target: p.symbol, title: rule?.title ?? (snapshot.canTrade ? DEMO_CLOSE_TITLE : 'Personal Testnet close'), actionType: 'CLOSE_POSITION', reason: rule?.reason ?? 'Manual review',
         matched: [], priority: 'NORMAL', simulated: false, delivery: { glasses: true, phone: true }, channels: ['glasses'],
         status: 'Waiting for confirmation', createdAt: clock(),
       })
       store.saveProposal({
         id, exchangeAccountId: accountId, key: id, alertId: id, shortcutId: owner, version: 1, targetKey: p.symbol + ':0:' + p.epoch, epoch: p.epoch,
-        title: snapshot.canTrade ? DEMO_CLOSE_TITLE : 'Personal Testnet close', detail: '', question: '', who: p.symbol, why: 'Manual review',
+        title: rule?.title ?? (snapshot.canTrade ? DEMO_CLOSE_TITLE : 'Personal Testnet close'), detail: '', question: '', who: p.symbol, why: rule?.reason ?? 'Manual review',
         terms: { type: 'order', symbol: order.symbol, positionIdx: order.positionIdx, qty: order.qty, side: order.side,
           reduceOnly: true, orderLinkId: order.orderLinkId },
         status: 'PENDING', priority: 'NORMAL', simulated: false, createdAt: clock(), expiresAt: review.expiresAt,
@@ -184,6 +193,48 @@ export function createPersonalServer(o: {
     })
     reviews.set(id, review)
     return review
+  }
+
+  function ownerRuntime(digest: string) {
+    const session = journal.session(digest)
+    if (!session?.keyDigest || !session.accountId || !o.ownerStore) throw missing()
+    let api = owners.get(digest)
+    if (!api) {
+      const privateReads = session.mode === 'demo' && o.demoReader ? reads.account(session.accountId, o.demoReader) : undefined
+      const reader = privateReads && { ...privateReads, fillsSince: async (at: number) =>
+        (await privateReads.fillsSince(at)).filter(fill => journal.ownsOrderReference(session.owner, fill.orderLinkId)) }
+      api = ownerApi(o.ownerStore(session.owner), clock, () => !!journal.session(digest)?.keyDigest, market, reader, session.mode === 'personal')
+      owners.set(digest, api)
+    }
+    return api
+  }
+
+  function liveRule(review: PersonalReview, digest: string) {
+    if (!review.rule) return null
+    const owner = ownerRuntime(digest).store
+    const rule = owner.getShortcut(review.rule.id)
+    return rule?.enabled && rule.version === review.rule.version && personalRuleSupported(rule) &&
+      owner.settings().notifications.glasses ? rule : null
+  }
+
+  function automaticReview(owner: string, accountId: string, digest: string, snapshot: PersonalSnapshot, liqPrice: number | null) {
+    for (const card of reviews.values()) {
+      const pending = store.proposal(card.id)
+      if (pending?.shortcutId !== owner || pending.status !== 'PENDING') continue
+      if (!card.rule) return null
+      const rule = liveRule(card, digest)
+      if (rule && samePersonalPosition(card.snapshot, snapshot) && personalRuleMatches(rule, snapshot, liqPrice, clock())) return card
+      closeProposal(store, pending, 'SUPERSEDED', 'Rule terms changed')
+      reviews.delete(card.id)
+    }
+    if (store.openExecutions().some(e => e.exchangeAccountId === accountId && !terminal(e))) return null
+    let created: PersonalReview | null = null
+    evaluatePersonalRules(ownerRuntime(digest).store, snapshot, liqPrice, clock(), (rule, reason) => {
+      created = makeReview(owner, accountId, snapshot, {
+        id: rule.id, version: rule.version, title: rule.name ?? 'Close position', reason,
+      })
+    })
+    return created
   }
 
   async function read(t: Ticket, body: unknown, tokenDigest: string) {
@@ -196,6 +247,8 @@ export function createPersonalServer(o: {
     if (monitorAccount && monitorInFlight.has(monitorAccount)) throw new HttpError(429, 'Private read cycle is already running')
     const at = clock()
     if (monitorAccount && wantsBalance && at < (nextBalanceAt.get(monitorAccount) ?? -Infinity)) throw changed()
+    charge(t.owner, t.purpose === 'monitor' ? 'monitor' :
+      t.purpose === 'reconcile' || t.purpose === 'recover' ? 'reconcile' : 'review')
     if (!consume(envs)) throw changed()
     t.used = true
     if (monitorAccount) {
@@ -262,8 +315,10 @@ export function createPersonalServer(o: {
         })
         return { connection: snapshot }
       }
+      const rawPosition = (positions.value as { list: Body[] }).list[0]
+      const liqPrice = personalDecimal(rawPosition?.liqPrice) && Number(rawPosition.liqPrice) > 0 ? Number(rawPosition.liqPrice) : null
       if (t.purpose === 'monitor') return {
-        monitor: snapshot, ...(wantsBalance && { balance: wallet.status === 'fulfilled' ? wallet.value ?? null : null }),
+        monitor: snapshot, review: automaticReview(t.owner, accountId, tokenDigest, snapshot, liqPrice), ...(wantsBalance && { balance: wallet.status === 'fulfilled' ? wallet.value ?? null : null }),
       } satisfies PersonalMonitorResult
       if (t.purpose === 'review') return { review: makeReview(t.owner, accountId, snapshot) }
       const p = requireProposal(t.owner, t.proposalId)
@@ -271,6 +326,10 @@ export function createPersonalServer(o: {
       const e = store.executionByProposal(p.id)
       if (!card || card.expiresAt <= clock() || e?.status !== 'VALIDATING' ||
         !samePersonalPosition(card.snapshot, snapshot)) throw changed()
+      if (card.rule) {
+        const rule = liveRule(card, tokenDigest)
+        if (!rule || !personalRuleMatches(rule, snapshot, liqPrice, clock())) throw changed()
+      }
       fresh.set(p.id, { at, keyDigest: t.keyDigest })
       return { evidence: snapshot }
     } catch (error) {
@@ -376,7 +435,7 @@ export function createPersonalServer(o: {
     }
     const check = fresh.get(p.id)
     const review = reviews.get(p.id)
-    if (!check || !review || check.keyDigest !== keyDigest) throw changed()
+    if (!check || !review || check.keyDigest !== keyDigest || (review.rule && !liveRule(review, tokenDigest))) throw changed()
     const deadline = Math.min(check.at + PERSONAL_FRESH_MS, review.expiresAt)
     if (deadline <= clock()) throw changed()
     const env = authorizeEnvelope(raw, operation, keyDigest, check.at)
@@ -385,7 +444,7 @@ export function createPersonalServer(o: {
       return save(e, { status: 'SUBMITTING' })
     })
     fresh.delete(p.id)
-    return dispatch(p, submitting, () => exchange(operation, env, deadline, () => journal.session(tokenDigest)?.keyDigest === keyDigest))
+    return dispatch(p, submitting, () => exchange(operation, env, deadline, () => journal.session(tokenDigest)?.keyDigest === keyDigest && (!review.rule || !!liveRule(review, tokenDigest))))
   }
 
   function disarm(owner: string) {
@@ -413,8 +472,11 @@ export function createPersonalServer(o: {
       const mode = Object.hasOwn(body, 'mode') ? body.mode : 'personal'
       if (mode !== 'personal' && mode !== 'demo') throw bad()
       const fromIp = (ipAdmissions.get(ip) ?? 0) + 1
-      if (++admissions > 20 || fromIp > 10) throw new HttpError(429, 'Too many connection attempts')
-      ipAdmissions.set(ip, fromIp)
+      if (!resume) {
+        if (admissions >= 20 || fromIp > 10) throw new HttpError(429, 'Too many connection attempts')
+        ++admissions
+        ipAdmissions.set(ip, fromIp)
+      }
       const token = randomBytes(32).toString('base64url')
       const resumeToken = randomBytes(32).toString('base64url')
       const lease = resume ? journal.resume(tokenDigest, sha(token), sha(resumeToken))
@@ -430,6 +492,11 @@ export function createPersonalServer(o: {
     const session = journal.session(tokenDigest)
     if (!session) throw missing()
     const { owner, keyDigest } = session
+    if (route !== 'POST read' && route !== 'POST disconnect' && route !== 'POST abort') {
+      if (route === 'GET history' || route === 'POST demo-reconcile' || route === 'POST reconcile-ticket' || route === 'POST recover-ticket') {
+        charge(owner, 'reconcile')
+      } else charge(owner, route === 'POST monitor-ticket' || route === 'POST demo' ? 'monitor' : 'review')
+    }
     if (route === 'POST disconnect') {
       fields(body)
       disarm(owner)
@@ -467,6 +534,7 @@ export function createPersonalServer(o: {
           verified = await demoRead
         } catch { throw new HttpError(503, 'Could not verify the shared Testnet account. Try again later.') }
         if (!journal.session(tokenDigest)) throw missing()
+        if (clock() - verified.snapshot.observedAt >= PERSONAL_FRESH_MS) throw changed()
         if (!keyDigest && !journal.bind(owner, session.generation, verified.accountId, 'demo', 'demo')) throw changed()
         if (keyDigest && session.accountId !== verified.accountId) throw new HttpError(409, 'Reconnect to the shared Testnet account')
         return { connection: { ...verified.snapshot, ...(signer && { canTrade: verified.writable }) } }
@@ -544,6 +612,8 @@ export function createPersonalServer(o: {
         const p = requireProposal(owner, body.proposalId)
         const existing = store.executionByProposal(p.id)
         if (existing) return { receipt: receipt(p, existing) }
+        const card = reviews.get(p.id)
+        if (card?.rule && !liveRule(card, tokenDigest)) throw changed()
         const e = reserve(p)
         const challenge = issue({ owner, keyDigest, operations: [...positionOps], purpose: 'validate', proposalId: p.id })
         return { receipt: receipt(p, e), ...challenge }
@@ -592,8 +662,7 @@ export function createPersonalServer(o: {
     if (!ownerPath && (!path.startsWith(PERSONAL_PREFIX) || !/^[a-z-]+$/.test(path.slice(PERSONAL_PREFIX.length)))) return send(res, 404, { error: 'Not found' })
     if (req.method === 'OPTIONS') return send(res, 204)
     try {
-      if (clock() - budgetSince >= 60_000) { budgetSince = clock(); admissions = 0; requests = 0; ipAdmissions.clear() }
-      if (++requests > 180) throw new HttpError(429, 'Personal relay request budget exhausted')
+      if (clock() - budgetSince >= 60_000) { budgetSince = clock(); admissions = 0; budgets.clear(); ipAdmissions.clear() }
       const route = req.method + ' ' + path.slice(PERSONAL_PREFIX.length)
       const token = req.headers.authorization?.match(/^Bearer (.+)$/)?.[1]
       if (route !== 'POST session' && (!token || !isToken.test(token))) throw missing()
@@ -603,18 +672,14 @@ export function createPersonalServer(o: {
       if (ownerPath) {
         const digest = sha(token!)
         const session = journal.session(digest)
-        if (!session?.keyDigest || !session.accountId) throw missing()
-        let api = owners.get(digest)
-        if (!api) {
-          const privateReads = session.mode === 'demo' && o.demoReader ? reads.account(session.accountId, o.demoReader) : undefined
-          const reader = privateReads && { ...privateReads, fillsSince: async (at: number) =>
-            (await privateReads.fillsSince(at)).filter(fill => journal.ownsOrderReference(session.owner, fill.orderLinkId)) }
-          api = ownerApi(o.ownerStore!(session.owner), clock, () => !!journal.session(digest)?.keyDigest, market, reader)
-          owners.set(digest, api)
-        }
+        if (!session?.keyDigest) throw missing()
+        charge(session.owner, 'browse')
+        const api = ownerRuntime(digest)
         req.url = '/api' + path.slice(OWNER_API_PREFIX.length)
         return await api.handle(req, res)
       }
+      const tokenDigest = token ? sha(token) : ''
+      if (route !== 'POST session' && route !== 'POST resume' && !journal.session(tokenDigest)) throw missing()
       let body = {}
       if (req.method === 'POST') {
         if (req.headers['content-type'] !== 'application/json') throw bad()
@@ -623,7 +688,7 @@ export function createPersonalServer(o: {
         // The plugin serializes compact JSON. Reject duplicate top-level or nested keys on the wire.
         if (!isBody(body) || JSON.stringify(body) !== bytes) throw bad()
       }
-      return send(res, 200, await handle(route, token ? sha(token) : '', body, req.socket.remoteAddress ?? 'local'))
+      return send(res, 200, await handle(route, tokenDigest, body, req.socket.remoteAddress ?? 'local'))
     } catch (error) {
       return send(res, error instanceof HttpError ? error.status : 500, {
         error: error instanceof HttpError ? error.message : 'Personal relay failed',

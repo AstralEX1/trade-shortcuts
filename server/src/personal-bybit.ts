@@ -37,10 +37,13 @@ async function transmitBybit(o: PersonalRequest): Promise<Response> {
   // TLS continues to validate the fixed Bybit hostname.
   const answer = await Promise.race([
     lookup(o.url.hostname, { family: 4 }),
-    new Promise<never>((_, reject) => signal.addEventListener('abort', () => reject(new Error(UNAVAILABLE)), { once: true })),
-  ])
-  if (signal.aborted || (o.expiresAt !== undefined && Date.now() >= o.expiresAt) || nonPublic.check(answer.address)) throw new Error(UNAVAILABLE)
+    new Promise<null>(resolve => signal.addEventListener('abort', () => resolve(null), { once: true })),
+  ]).catch(() => null)
+  if (!answer || signal.aborted || (o.expiresAt !== undefined && Date.now() >= o.expiresAt) || nonPublic.check(answer.address)) {
+    throw new PersonalRequestNotSent()
+  }
   return new Promise((resolve, reject) => {
+    let sent = false
     const req = request(o.url, {
       method: o.method, headers: o.headers, family: 4, agent: false, signal,
       lookup: (_host, _options, cb) => cb(null, answer.address, 4),
@@ -60,9 +63,14 @@ async function transmitBybit(o: PersonalRequest): Promise<Response> {
         else resolve(new Response(body, { status }))
       })
     })
-    req.on('error', reject)
+    req.on('error', error => reject(sent ? error : new PersonalRequestNotSent()))
     req.on('socket', socket => {
-      socket.once('secureConnect', () => endPersonalRequest(req, o.body, o.expiresAt, signal, Date.now, o.canSend))
+      socket.once('secureConnect', () => {
+        endPersonalRequest({
+          end(body) { sent = true; req.end(body) },
+          destroy(error) { req.destroy(error) },
+        }, o.body, o.expiresAt, signal, Date.now, o.canSend)
+      })
     })
   })
 }
@@ -79,7 +87,7 @@ export function createPersonalBybit(transmit: (request: PersonalRequest) => Prom
   let blockedUntil = 0
   return async (op: PersonalOperation, env?: PersonalEnvelope, deadline = Infinity, canSend?: () => boolean): Promise<unknown> => {
     if (op.kind !== 'instruments' && !env) throw new Error(UNAVAILABLE)
-    if (Date.now() < blockedUntil) throw new Error(UNAVAILABLE)
+    if (Date.now() < blockedUntil) throw new PersonalRequestNotSent()
     const { path, method, payload } = encodeOperation(op)
     if (env && env.payload !== payload) throw new Error(UNAVAILABLE)
     const bytes = env?.payload ?? payload

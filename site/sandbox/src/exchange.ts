@@ -29,7 +29,6 @@ const input = (name: string, value = '') => el('input', { name, inputmode: 'deci
 /** A filled field with its caption floating above the value, and a unit on the right. */
 const box = (caption: string, i: HTMLInputElement, unit = '') => el('label', { class: 'ex-box' }, i, el('span', {}, caption), ...(unit ? [el('i', {}, unit)] : []))
 const cell = (k: string, v: string, cls = '') => el('div', { class: 'ex-cell' }, el('span', {}, k), el('b', { class: cls }, v))
-const field = (name: string, node: HTMLElement) => { node.dataset.field = name; return node }
 
 /** Replaces the children only when what they show changed: a click survives the twice-a-second refresh. */
 function swap(host: HTMLElement, kids: Node[]) {
@@ -40,7 +39,6 @@ function swap(host: HTMLElement, kids: Node[]) {
 export function mountExchange(root: HTMLElement, m: Market, onChartInput: () => void) {
   root.classList.add('bx')
 
-  // ── Charts | Trade ──
   const viewTabs = (['Charts', 'Trade'] as const).map(v => {
     const b = el('button', { type: 'button', role: 'tab' }, v)
     b.onclick = () => show(v)
@@ -50,7 +48,6 @@ export function mountExchange(root: HTMLElement, m: Market, onChartInput: () => 
   const lastSmall = el('b', { class: 'ex-pair-last' })
   const pair = el('div', { class: 'ex-pair' }, el('b', {}, SYMBOL), el('span', { class: 'ex-tag' }, 'Perp'), badge, lastSmall)
 
-  // ── Charts ──
   const last = el('strong', { class: 'ex-last' })
   const canvas = el('canvas', { class: 'ex-canvas', tabindex: '0', 'aria-label': 'BTC chart. Drag up or down, or use the arrow keys, to move the price.' })
   const hint = el('div', { class: 'ex-drag' }, '⇕ Drag the price')
@@ -77,7 +74,6 @@ export function mountExchange(root: HTMLElement, m: Market, onChartInput: () => 
     el('div', { class: 'ex-quickbar' }, ...quick),
     el('div', { class: 'ex-cta' }, ...ctas))
 
-  // ── Trade: the order form ──
   let side: Side = 'Buy'
   let leverage = 10
   let pending = leverage
@@ -202,7 +198,6 @@ export function mountExchange(root: HTMLElement, m: Market, onChartInput: () => 
     }
   })
 
-  // ── Trade: positions and orders ──
   let tab: 'positions' | 'orders' = 'positions'
   let editing: Position | null = null
   const listTabs = (['positions', 'orders'] as const).map(t => {
@@ -215,7 +210,6 @@ export function mountExchange(root: HTMLElement, m: Market, onChartInput: () => 
 
   root.append(el('div', { class: 'ex-views', role: 'tablist' }, ...viewTabs), pair, charts, trade)
 
-  // ── what just changed: an answer on the glasses, a fill or a stop lights its numbers here for a moment ──
   const changedAt = new Map<string, number>()
   let seen: Map<string, string> | null = null
   const ageOf = (...keys: string[]) => Date.now() - Math.max(...keys.map(k => changedAt.get(k) ?? -Infinity))
@@ -235,6 +229,12 @@ export function mountExchange(root: HTMLElement, m: Market, onChartInput: () => 
     const pnl = p.unrealisedPnl
     const roi = p.positionIM ? (pnl / p.positionIM) * 100 : 0
     const tone = pnl >= 0 ? 'ex-up' : 'ex-down'
+    const size = cell('Size (BTC)', fmt(p.size, 3))
+    const stops = cell('TP/SL', `${p.takeProfit ? fmt(p.takeProfit) : '--'} / ${p.stopLoss ? fmt(p.stopLoss) : '--'}`)
+    if (root.dataset.position === String(p.positionIdx)) {
+      size.classList.toggle('ex-result', root.dataset.light === 'size')
+      stops.classList.toggle('ex-result', root.dataset.light === 'stops')
+    }
     const card = el('div', { class: 'ex-card' },
       el('div', { class: 'ex-card-head' }, el('b', {}, SYMBOL), el('span', { class: 'ex-tag' }, 'Perp'),
         el('span', { class: `ex-tag ex-tag-${long ? 'up' : 'down'}` }, `${long ? 'Long' : 'Short'} ${p.leverage.toFixed(2)}x`)),
@@ -242,9 +242,9 @@ export function mountExchange(root: HTMLElement, m: Market, onChartInput: () => 
         cell('Unrealized P&L (USDT)', signed(pnl), tone),
         cell('ROI', `${signed(roi)}%`, tone)),
       el('div', { class: 'ex-grid' },
-        field('size', cell('Size (BTC)', fmt(p.size, 3))), cell('Entry Price', fmt(p.entryPrice)), cell('Mark Price', fmt(p.markPrice)),
+        size, cell('Entry Price', fmt(p.entryPrice)), cell('Mark Price', fmt(p.markPrice)),
         cell('Liq. Price', p.liqPrice ? fmt(p.liqPrice) : '--', 'ex-warn'),
-        field('stops', cell('TP/SL', `${p.takeProfit ? fmt(p.takeProfit) : '--'} / ${p.stopLoss ? fmt(p.stopLoss) : '--'}`))))
+        stops))
     if (editing === p) card.append(editor(p))
     else card.append(el('div', { class: 'ex-card-btns' },
       el('button', { type: 'button', 'data-act': 'tpsl', 'data-i': String(i) }, 'TP/SL'),
@@ -313,7 +313,6 @@ export function mountExchange(root: HTMLElement, m: Market, onChartInput: () => 
     viewTabs.forEach(b => b.setAttribute('aria-selected', String(b.textContent === v)))
   }
 
-  // ── chart ──
   const g = canvas.getContext('2d')!
   let size = { w: 0, h: 0 }
   let frozen: { lo: number; hi: number } | null = null
@@ -335,9 +334,9 @@ export function mountExchange(root: HTMLElement, m: Market, onChartInput: () => 
       out.push({ price: p.entryPrice, label: 'Entry', color: '#a1a4a5', key: 'entry' })
       if (p.takeProfit) out.push({ price: p.takeProfit, label: 'TP', color: UP, key: 'tp' })
       if (p.stopLoss) out.push({ price: p.stopLoss, label: 'SL', color: DOWN, key: 'sl' })
-      if (p.liqPrice) out.push({ price: p.liqPrice, label: 'Liq.', color: '#eeae3f', key: 'liq' })
+      if (p.liqPrice) out.push({ price: p.liqPrice, label: 'Liq.', color: '#d4d6da', key: 'liq' })
     }
-    for (const o of m.orders) out.push({ price: o.price, label: o.side === 'Buy' ? 'Buy limit' : 'Sell limit', color: '#5b8def', key: `o:${o.orderId}` })
+    for (const o of m.orders) out.push({ price: o.price, label: o.side === 'Buy' ? 'Buy limit' : 'Sell limit', color: '#b6b8bc', key: `o:${o.orderId}` })
     return out
   }
   const visible = () => m.bars.slice(-Math.floor((size.w - AXIS_W) / BAR_W))
@@ -499,7 +498,6 @@ export function mountExchange(root: HTMLElement, m: Market, onChartInput: () => 
   })
   setInterval(paint, 1000) // the candle countdown
 
-  // ── everything that follows the market ──
   let queued = false
   const render = () => {
     if (queued) return
@@ -544,6 +542,7 @@ export function mountExchange(root: HTMLElement, m: Market, onChartInput: () => 
       editing = null
       setSide('Buy')
     },
+    refresh() { render() },
   }
 }
 

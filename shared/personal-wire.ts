@@ -73,11 +73,12 @@ export type PersonalSnapshot = {
 }
 export type PersonalBalance = { equity: number; available: number; observedAt: number }
 export type PersonalMonitorTicket = PersonalTicket & { withBalance?: true }
-export type PersonalMonitorResult = { monitor: PersonalSnapshot; balance?: PersonalBalance | null }
-export type PersonalReview = { id: string; orderLinkId: string; expiresAt: number; snapshot: PersonalSnapshot & { position: PersonalPosition } }
+export type PersonalMonitorResult = { monitor: PersonalSnapshot; balance?: PersonalBalance | null; review?: PersonalReview | null }
+export type PersonalReview = { id: string; orderLinkId: string; expiresAt: number; snapshot: PersonalSnapshot & { position: PersonalPosition }; rule?: { id: string; version: number; title: string; reason: string } }
 export type PersonalTicket = { ticket: string; issuedAt: number }
 export type PersonalReceipt = {
   id: string; proposalId: string; orderLinkId: string; requestedQty: string
+  ruleTitle?: string
   status: 'DISMISSED' | 'EXPIRED' | 'SUPERSEDED' | 'AUTHORIZED' | 'VALIDATING' | 'SUBMITTING' |
     'ACKNOWLEDGED' | 'FILLED' | 'PARTIALLY_FILLED' | 'REJECTED' | 'UNKNOWN'
   terminal: boolean; filledQty: number; avgPrice: number; orderId?: string; updatedAt: number; detail: string
@@ -92,10 +93,14 @@ function decimalUnits(value: string) {
   return BigInt(whole + fraction.padEnd(8, '0'))
 }
 
+export function validPositionSnapshot(p: PersonalPosition) {
+  return !!p && p.symbol === PERSONAL_SYMBOL && p.positionIdx === 0 && (p.side === 'Buy' || p.side === 'Sell') &&
+    typeof p.epoch === 'string' && /^\d{1,20}$/.test(p.epoch) &&
+    [p.qty, p.markPrice, p.qtyStep, p.minQty, p.maxQty, p.minNotional].every(v => personalDecimal(v) && Number(v) > 0)
+}
+
 export function validPersonalPosition(p: PersonalPosition) {
-  if (!p || p.symbol !== PERSONAL_SYMBOL || p.positionIdx !== 0 || (p.side !== 'Buy' && p.side !== 'Sell') ||
-    typeof p.epoch !== 'string' || !/^\d{1,20}$/.test(p.epoch) ||
-    ![p.qty, p.markPrice, p.qtyStep, p.minQty, p.maxQty, p.minNotional].every(v => personalDecimal(v) && Number(v) > 0)) return false
+  if (!validPositionSnapshot(p)) return false
   const qty = decimalUnits(p.qty)
   return qty <= decimalUnits(PERSONAL_MAX_QTY) && qty >= decimalUnits(p.minQty) && qty <= decimalUnits(p.maxQty) &&
     qty % decimalUnits(p.qtyStep) === 0n && qty * decimalUnits(p.markPrice) >= decimalUnits(p.minNotional) * 100_000_000n

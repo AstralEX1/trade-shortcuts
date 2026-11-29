@@ -57,20 +57,20 @@ const lines = (sc: Screen) => Object.entries(sc.text).flatMap(([box, t]) => t.sp
 const alertOf = (c: Partial<Proposal> = {}, s: Partial<ServerState> = {}, v: View = {}) => screen(st({ card: card(c), pending: 1, ...s }), v)
 const result = (o: Partial<Outcome>, c: Partial<Proposal> = {}) => screen(st({ card: card({ id: 'next' }), pending: 1 }), { outcome: { card: card(c), ...o } })
 
-// ── Main ───────────────────────────────────────────────────
-
-test('quiet mode shows only the nearest risk and hides stale numbers', () => {
-  const eth = pos({ symbol: 'ETHUSDT', markPrice: 3000, liqPrice: 2940 })
-  const state = st({ positions: [pos(), eth] })
+test('quiet mode is blank between alerts and opens positions on demand', () => {
+  const state = st()
   const sc = screen(state, { quiet: true })
   assert.equal(sc.layout, 'quiet')
-  assert.match(previewText(sc), /Monitoring · Bybit Demo[\s\S]*ETH long · 2\.0% to liq/)
+  assert.equal(previewText(sc), '')
+  assert.equal(previewText(screen(null, { quiet: true, offline: true })), '')
+  assert.equal(screen(state).layout, 'main')
   assert.equal(screen(state, { quiet: true, positionsOpen: true }).layout, 'main')
   assert.equal(screen(st({ card: card() }), { quiet: true }).layout, 'alert')
-  assert.match(previewText(screen({ ...state, toast: 'BTC price reached' }, { quiet: true })), /BTC price reached/)
-  const stale = previewText(screen({ ...state, error: 'timeout' }, { quiet: true }))
-  assert.match(stale, /Bybit data stale since/)
-  assert.doesNotMatch(stale, /ETH long|Monitoring/)
+  const notice = { ...state, toast: 'BTC price reached', toastAlertId: 'notice-1' }
+  assert.equal(previewText(screen(notice, { quiet: true })), notice.toast)
+  assert.equal(screen(notice, { quiet: true }).toastAlertId, notice.toastAlertId)
+  assert.equal(previewText(screen(notice, { quiet: true, offline: true })), '')
+  assert.equal(previewText(screen(state, { quiet: true })), '')
 })
 
 test('connection check has its own OK and never displaces an actionable alert', () => {
@@ -232,8 +232,6 @@ test('main: no loss meter and no dollars on the lens', () => {
   for (const [box, l] of lines(sc)) assert.doesNotMatch(l, /[█▒$]|limit/i, `${box}: ${l}`)
 })
 
-// ── Detail ─────────────────────────────────────────────────
-
 test('detail: big coin and side, leverage under it, PnL with stop and liq distances, the hour', () => {
   const sc = screen(st({ balance: { equity: 5000, available: 2140 } }), { detail: true })
   assert.equal(sc.layout, 'detail')
@@ -276,8 +274,6 @@ test('pnlText: tenths, whole dollars, thousands', () => {
   assert.equal(pnlText(-12_300), 'PNL: −$12.3k')
 })
 
-// ── Alert ──────────────────────────────────────────────────
-
 // docs/glasses-shortcuts.md §5: every condition with its action, as the server words them.
 const ALERTS: [ConditionType, string, string, string, string][] = [
   ['NEAR_LIQUIDATION', 'liquidation distance 3.2%', 'Close 50% · 0.025 BTC?', 'warn', 'Close 50% · 0.025 BTC'],
@@ -309,6 +305,15 @@ test('alert: every condition wears its icon, names the position and the reason, 
   assert.equal(alertOf({}, { pending: 2 }).tone.queue, 2)
   assert.equal(iconOf(card({ reasonType: undefined, voice: true, why: 'Voice: protect all' })), 'mic')
   assert.equal(iconOf(card({ reasonType: undefined, simulated: true, why: 'Test alert' })), 'bell')
+})
+
+test('manual close identifies the position and defaults to Dismiss', () => {
+  const sc = alertOf({ who: 'ETH short', why: 'Manual close', manual: true, reasonType: undefined, question: 'Close 100% · 1 ETH?' })
+  assert.equal(sc.icon, 'exit')
+  assert.equal(sc.text.who, 'ETH short')
+  assert.equal(sc.text.why, 'Manual close')
+  assert.equal(sc.text.opt1, '> Dismiss')
+  assert.equal(sc.text.opt2, '   Close 100% · 1 ETH')
 })
 
 test('notify: one OK, no second choice, and a tap does not confirm', () => {
@@ -380,8 +385,6 @@ test('alert: Open and Increase add exposure, so their action opens Review', () =
   assert.equal(add.icon, 'pulse')
 })
 
-// ── Review ─────────────────────────────────────────────────
-
 test('review: Open shows qty, notional, leverage, margin and stop, Dismiss first', () => {
   const sc = alertOf({ id: 'o1', who: 'BTC', terms: OPEN }, { positions: [] }, { review: 'o1' })
   assert.equal(sc.layout, 'review')
@@ -435,8 +438,6 @@ test('review: only for Open and Increase, and only for its own card', () => {
   assert.equal(alertOf({ id: 'o2', terms: OPEN }, { positions: [] }, { review: 'o1' }).layout, 'alert')
 })
 
-// ── Results ────────────────────────────────────────────────
-
 test('result: Sent while the server works, no choice and taps ignored', () => {
   for (const o of [{}, { execution: exec('SUBMITTING') }]) {
     const sc = result(o)
@@ -447,6 +448,18 @@ test('result: Sent while the server works, no choice and taps ignored', () => {
     assert.equal(sc.text.hint, 'waiting for Bybit · double tap: hide')
   }
   assert.equal(result({ execution: exec('ACKNOWLEDGED') }).text.why, 'Sent · waiting for the fill')
+})
+
+test('result: cancelled remainder stays visible when the final position receipt arrives', () => {
+  const partial = exec('PARTIALLY_FILLED_CANCELLED', { filledQty: 0.015, avgPrice: 61000 })
+  const before = result({ execution: partial })
+  assert.equal(before.icon, 'half')
+  assert.equal(before.text.ask, 'Remainder cancelled')
+  assert.equal(before.text.terms, 'Filled 0.015 of 0.025 BTC · avg 61,000')
+  assert.deepEqual(before.choices, ['close'])
+  const after = result({ execution: { ...partial, receipt: '0.05 → 0.035 BTC' } })
+  assert.equal(after.text.ask, 'Remainder cancelled')
+  assert.equal(after.text.terms, 'Filled 0.015 of 0.025 BTC · avg 61,000\n0.05 → 0.035 BTC')
 })
 
 test('result: the exchange status, then OK', () => {
@@ -520,8 +533,6 @@ test('result: holds the lens over the next alert until OK, and the next alert wa
   assert.equal(screen(st(), { outcome: { card: card() }, offline: true }).layout, 'main') // offline: nothing to answer
 })
 
-// ── Fit ────────────────────────────────────────────────────
-
 test('every line fits its box with long tickers and 6-digit prices', () => {
   const pepe = pos({ symbol: '1000PEPEUSDT', side: 'Sell', markPrice: 0.0123, liqPrice: 0.0125, stopLoss: 0, unrealisedPnl: -9876.5, positionIM: 1 })
   const big = pos({ symbol: 'VERYLONGNAME1000USDT', markPrice: 123456.7, liqPrice: 1, unrealisedPnl: 123456, positionIM: 100 })
@@ -564,8 +575,6 @@ test('every string of spec §5 and §6 fits its box', () => {
   ]
   for (const [box, all] of at) for (const s of all) assert.equal(fit(s, INNER_PX[box]), s, `${box}: ${s}`)
 })
-
-// ── Phone preview ──────────────────────────────────────────
 
 test('phone preview lists the same lines', () => {
   assert.equal(previewText(screen(st(), { hints: true })), 'Bybit Demo · 1 position\n▶ BTC long               0.05  61,240  ▼ 4.2%  liq 5.9%\n\ntap: details · tap, hold: menu · double tap: exit')

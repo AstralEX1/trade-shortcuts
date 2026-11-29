@@ -24,6 +24,7 @@ export function createDemoSigner(apiKey: string, secret: string, options: DemoSn
   const now = options.now ?? Date.now
   const exchange = createPersonalBybit(options.transmit)
   let lastSignedAt = 0
+  let pinnedUid: string | undefined
   const envelope = (operation: PersonalOperation): PersonalEnvelope => {
     const timestamp = Math.max(now(), lastSignedAt + 1)
     lastSignedAt = timestamp
@@ -35,7 +36,8 @@ export function createDemoSigner(apiKey: string, secret: string, options: DemoSn
 
   const identity = async () => {
     const keyInfo = await read({ kind: 'keyInfo' })
-    const uid = verifyPersonalKey(keyInfo, apiKey, undefined, now(), options.relayIp, true)
+    const uid = verifyPersonalKey(keyInfo, apiKey, pinnedUid, now(), options.relayIp, true)
+    pinnedUid ??= uid
     const writable = !!keyInfo && typeof keyInfo === 'object' && 'readOnly' in keyInfo && keyInfo.readOnly === 0
     return { accountId: 'testnet:' + uid, writable }
   }

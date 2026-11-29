@@ -1,34 +1,53 @@
-# Test Trade Shortcuts on your Even G2
+# Try Trade Shortcuts
 
-Use the Even Realities app on the phone already paired with your G2. The walkthrough uses paper positions and requires no Bybit account, API keys, or funds. A ring is optional.
+[**Try the browser demo**](https://tradeshortcuts.xyz/sandbox/#liquidation) if you want to start immediately. Select **Liquidation alert → ▶ Play**, then use **Down → Click** to confirm **Close 50%**. The lens shows the paper fill. **Start over** resets the account.
 
-## Even Hub Beta
+## Hosted phone page
 
-1. Accept the Trade Shortcuts invitation for the Even account signed in on your phone. The project maintainer needs to see **Active** membership and a build in the **Beta** channel for `com.tradeshortcuts.g2`. In the Even Realities app, go to **Me → Beta tester**, install **Trade Shortcuts 0.1.5**, then open it from the G2 menu. If the phone says the test version expired, ask the maintainer to check both conditions. [Even Hub Beta testing](https://hub.evenrealities.com/docs/test/beta-testing), [Membership status](https://hub.evenrealities.com/docs/cli/testers)
-2. In the plugin’s phone view, open **Settings → Connection → Server**. Use the dedicated paper **Address** and **Token** received separately through a private channel, then tap **Connect**. Check for **Connected**, an **Account** line starting with **Paper** or **Demo data**, and **Live trading: Off**. Turn **Answer alerts by voice** off for this walkthrough. If the account says **Bybit demo** or **Bybit testnet**, stop before confirming anything.
-3. Check that paper positions appear on the glasses. If your paper server supports the connection check, go to **Settings → Even G2** and tap **Send test to G2**. On the glasses, tap **OK** on the **TEST** card titled **Connection check**. The phone should say **Confirmed on G2.** If a paper proposal is ahead of the connection card, select **Dismiss** on that proposal.
-4. Back in **Shortcuts**, open the **Close position** shortcut with a near-liquidation condition and a **50%** close. Tap the shortcut title at the top of the editor and select **Test alert**. On the G2, wait for the card marked **TEST**, swipe to highlight **Close 50%**, then tap once. Check for **Test only · nothing was sent** on the lens and in phone **History**. This rehearses the confirmation and leaves paper positions unchanged. If there’s no matching paper position, use the browser fallback below.
+Open the [Trade Shortcuts phone app](https://tradeshortcuts.xyz/phone/). It connects to the public fake-only paper server without a token. No Bybit account, keys, or funds are needed.
 
 ## Local QR on your own G2
 
-Use this route without a Trade Shortcuts invitation. Sign in to the Even Hub developer website with your own Even account, restart the Even Realities app, and open **Scan QR** in the developer section of **Even Hub**. Put the phone and computer on the same trusted private Wi-Fi. Keep the phone app open during the test. [Enable Developer Mode](https://hub.evenrealities.com/docs/get-started/quickstart/hardware#enable-developer-mode), [Local testing](https://hub.evenrealities.com/docs/test/local-testing), [Community QR and packaging notes](https://github.com/nickustinov/even-g2-notes/blob/main/docs/packaging.md)
+You need a phone paired with your G2, a computer with [Node.js 22.18+](https://nodejs.org/) and Git, and a trusted private Wi-Fi network shared by the phone and computer. Sign in to [Even Hub](https://hub.evenrealities.com/login) with the same account as on your phone, then fully quit and reopen the Even Realities app to enable its developer section. [Even Realities setup guide](https://hub.evenrealities.com/docs/get-started/quickstart)
 
-1. In a clean checkout without `.env` files, use Node.js 22.18+ and run `npm ci`. Generate a disposable local value of at least 16 characters privately, for example with a password manager. Use it only for this local paper account. In a Bash or zsh terminal, paste it at the hidden prompt and leave the server running.
+**1. Run this in a terminal**
 
-   ```sh
-   (
-     printf 'Local paper token: '
-     IFS= read -rs APP_TOKEN
-     printf '\n'
-     APP_TOKEN="$APP_TOKEN" EXCHANGE=fake PAPER_DEMO=1 PUBLIC_DEMO=1 HOST=127.0.0.1 PORT=8787 node server/src/main.ts
-   )
-   ```
+```sh
+git clone https://github.com/AstralEX1/trade-shortcuts.git && cd trade-shortcuts && npm run demo -- --qr
+```
 
-2. In a second terminal, run `PORT=8787 VITE_APP_TOKEN= VITE_DEMO_TOKEN= VITE_TRADE_SHORTCUTS_BACKEND_ORIGIN= npm run dev -- --host --strictPort`. In a third, run `npx evenhub qr --url 'http://YOUR-LAN-IP:5173'`, replacing `YOUR-LAN-IP` with the computer’s Wi-Fi address. Scan in the Even Realities app. In **Connection → Server**, leave **Address** blank, enter your disposable local **Token**, and tap **Connect**. The QR contains only the dev page URL and the token stays out of the dev bundle. Use this disposable token only on the trusted network because local QR uses HTTP. [Even Hub QR command](https://hub.evenrealities.com/docs/cli/project#evenhub-qr)
-3. For a paper fill, wait for the automatic BTC alert with the **Close 50%** choice. It first appears about 30 seconds after server start and can repeat while the condition holds. On that card, swipe to **Close 50%** and tap once. Look for **Closed 0.025 BTC** on the G2 and the fill in **History**. Stop and restart the local paper server for a fresh 0.05 BTC position and a clean replay.
+Already cloned? Run `npm run demo -- --qr` in your checkout. The command installs dependencies on the first run and prints a QR code. The demo starts with a fresh paper account and needs no Bybit account, keys, or token entry.
 
-## Browser fallback
+**2. Scan and try a paper trade**
 
-Open the browser sandbox, choose **Liquidation alert**, and press **▶ Play**. Use **Down** to highlight **Close 50%**, then **Click**. The simulated lens shows the paper fill. **Start over** starts a fresh account. This route needs no access credentials or glasses. [Trade Shortcuts sandbox](https://trade-shortcuts-pi.vercel.app/sandbox/)
+In the **Even Realities** app, open **Even Hub → Developer section → Scan QR** and scan the terminal QR. Keep the Even app and terminal open. When the **BTC long** liquidation alert appears, swipe down from **Dismiss** to **Close 50%**, then tap. The lens should show **Closed 0.025 BTC**, and the fill should appear in **History** on the phone.
 
-For a device result, record what you saw on the physical G2 and whether the phone acknowledged the connection test. The browser result verifies the software flow on a simulated display.
+The alert first appears about 30 seconds after the demo starts and can reopen while the condition holds. Press **Ctrl+C** to stop. Run `npm run demo -- --qr` again for a fresh account.
+
+If the phone can't open the QR, check the two devices are on the same private Wi-Fi and allow the Even app local network access if prompted. With multiple network connections, run `npm run demo -- --qr YOUR_WIFI_IP` using the computer's Wi-Fi IPv4 address. This developer preview is open to devices that can reach the demo on your network while the command runs. [Even Hub local testing](https://hub.evenrealities.com/docs/test/local-testing)
+
+## In the official Even Hub Simulator
+
+On a computer with a desktop session, use the same clone command but omit `-- --qr`:
+
+```sh
+git clone https://github.com/AstralEX1/trade-shortcuts.git && cd trade-shortcuts && npm run demo
+```
+
+If you already cloned it, just run `npm run demo`. In the simulator use **Down → Click** on the BTC alert and check the fill in **Glasses Display** and in **History** in the simulator's **Browser** window. [Even Hub Simulator](https://hub.evenrealities.com/docs/test/simulator)
+
+## Even Hub Beta
+
+With an invitation, accept it on the Even account signed in on your phone, then install **Trade Shortcuts** from **Me → Beta tester** and open it from the G2 menu. The maintainer can confirm the build is in the **Beta** channel and your membership is **Active**. [Even Hub Beta testing](https://hub.evenrealities.com/docs/test/beta-testing)
+
+In **Settings → Connection → Server**, leave the default public paper server **Address** and **Token** unchanged and blank, then tap **Connect**. Check for **Connected**, **Paper** or **Demo data** under **Account**, and **Live trading: Off** before testing. Turn **Answer alerts by voice** off for a gesture-only test. To use a private testnet server instead, enter its separate address and `APP_TOKEN`.
+
+To verify the installed app can receive and answer a card, open **Settings → Even G2 → Send test to G2** and tap **OK** on **Connection check** on the lens. The phone should show **Confirmed on G2.** For a shortcut rehearsal, open the near-liquidation **Close position** shortcut, tap its title → **Test alert**, then select **Close 50%** on the G2. The result should say **Test only · nothing was sent** on the lens and in **History**.
+
+## Hybrid Lite Testnet rehearsal
+
+Use the separately prepared **Shortcuts Hybrid** package with its approved HTTPS relay. The paper QR and the published legacy Beta above use different servers. Personal testers enter a disposable Testnet API key and secret on the phone. Try Demo guests select **Try Demo** and need no exchange credentials. Installed-device qualification is tracked in the [Hybrid implementation plan](hybrid-lite-plan.md#manual-checklist-for-the-tester).
+
+For each Try Demo run, the operator prepares a one-way BTCUSDT position on the shared Bybit Testnet UTA 2.0 cross-margin account. Use a full-close quantity at or below 0.01 BTC that satisfies the exchange quantity step and minimum. Wait at least 60 seconds after the previous submission and check the previous order is resolved. A flat or unsupported position may be viewed but needs operator preparation before another close. Trade Shortcuts never opens, replenishes or resets the account automatically.
+
+On the phone, select **Try Demo**, check the shared account and size, then request a review on G2. Confirm only after checking the side and exact quantity. Tap twice to exercise duplicate input. Compare one matching order reference and the filled quantity in phone History and Bybit Testnet. An acknowledgement means Bybit received the submission. An unknown result requires reconciliation before the next close.

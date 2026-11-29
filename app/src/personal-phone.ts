@@ -1,21 +1,22 @@
 import { h } from './phone/ui.ts'
 import { type createPersonalClient } from './personal-client.ts'
 import { importPersonalKey, signPersonal } from './personal-signer.ts'
-import { PERSONAL_ORDER_REF, type PersonalReceipt } from '../../shared/personal-wire.ts'
+import { PERSONAL_ORDER_REF, validPersonalPosition, type PersonalReceipt } from '../../shared/personal-wire.ts'
 
 export function personalStatus(r: PersonalReceipt): string {
+  const prefix = r.ruleTitle ? `${r.ruleTitle} · ` : ''
   switch (r.status) {
-    case 'DISMISSED': return 'Dismissed · nothing sent'
-    case 'EXPIRED': return 'Expired · nothing sent'
-    case 'SUPERSEDED': return 'Replaced · nothing sent'
-    case 'AUTHORIZED': case 'VALIDATING': return 'Checking position'
-    case 'SUBMITTING': return 'Sending to Bybit'
-    case 'ACKNOWLEDGED': return 'Bybit acknowledged · awaiting fill'
-    case 'UNKNOWN': return 'Outcome unknown · check Bybit'
-    case 'FILLED': return `Filled ${r.filledQty} BTC · avg ${r.avgPrice} USDT`
+    case 'DISMISSED': return prefix + 'Dismissed · nothing sent'
+    case 'EXPIRED': return prefix + 'Expired · nothing sent'
+    case 'SUPERSEDED': return prefix + 'Replaced · nothing sent'
+    case 'AUTHORIZED': case 'VALIDATING': return prefix + 'Checking position'
+    case 'SUBMITTING': return prefix + 'Sending to Bybit'
+    case 'ACKNOWLEDGED': return prefix + 'Bybit acknowledged · awaiting fill'
+    case 'UNKNOWN': return prefix + 'Outcome unknown · check Bybit'
+    case 'FILLED': return `${prefix}Filled ${r.filledQty} BTC · avg ${r.avgPrice} USDT`
     case 'PARTIALLY_FILLED':
-      return `Partially filled ${r.filledQty} of ${r.requestedQty} BTC · avg ${r.avgPrice} USDT${r.terminal ? ' · remainder ended' : ''}`
-    case 'REJECTED': return 'Ended without a fill'
+      return `${prefix}Partially filled ${r.filledQty} of ${r.requestedQty} BTC · avg ${r.avgPrice} USDT${r.terminal ? ' · remainder ended' : ''}`
+    case 'REJECTED': return prefix + 'Ended without a fill'
   }
 }
 
@@ -31,8 +32,7 @@ async function diagnostics() {
   } catch { return false }
 }
 
-export function mountPersonalPhone(root: HTMLElement, client: ReturnType<typeof createPersonalClient>, glassesReady: () => boolean) {
-  root.classList.add('phone')
+export function mountPersonalPhone(root: HTMLElement, client: ReturnType<typeof createPersonalClient>, glassesReady: () => boolean, historyRoot: HTMLElement) {
   const info = h('p', { class: 'footnote', role: 'status', id: 'personal-diagnostics' }, 'Checking local Web Crypto…')
   const message = h('p', { class: 'footnote', role: 'status', id: 'personal-status' })
   const account = h('p', { class: 'footnote', id: 'personal-account' })
@@ -47,10 +47,11 @@ export function mountPersonalPhone(root: HTMLElement, client: ReturnType<typeof 
     h('label', { class: 'row row--field' }, h('span', {}, 'API Secret'), secret),
     h('div', { class: 'row' }, connect, replace),
     h('div', { class: 'row' }, h('span', {}, 'Shared Testnet account'), demo))
+  const shortcuts = h('a', { class: 'row--btn', href: '#/', hidden: true }, 'Open Shortcuts')
   const review = h('button', { id: 'personal-review', class: 'row--btn is-accent', type: 'button' }, 'Review close on G2')
   const reconnect = h('button', { class: 'row--btn', type: 'button' }, 'Reconnect session')
   const disconnect = h('button', { class: 'row--btn', type: 'button' }, 'Disconnect')
-  const actions = h('div', { class: 'group', hidden: true }, h('div', { class: 'row' }, review, reconnect, disconnect))
+  const actions = h('div', { class: 'group', hidden: true }, h('div', { class: 'row' }, shortcuts, review, reconnect, disconnect))
   const history = h('div', { id: 'personal-history', class: 'group' })
   const recoveryRef = h('input', { class: 'row__input', autocomplete: 'off', autocapitalize: 'none', spellcheck: 'false', maxlength: 35 })
   const recover = h('button', { class: 'row--btn', type: 'submit' }, 'Check order on Bybit')
@@ -62,17 +63,19 @@ export function mountPersonalPhone(root: HTMLElement, client: ReturnType<typeof 
   const glasses = h('span', { id: 'glasses', class: 'row__value' }, 'Looking for glasses…')
   const clock = h('p', { class: 'footnote' })
   const guidance = h('p', { class: 'footnote', id: 'personal-guidance' })
-  root.append(h('main', { class: 'screen', 'aria-label': 'Testnet connection' },
+  root.append(
     h('header', { class: 'nav' }, h('h1', { class: 'title-large' }, 'Trade Shortcuts')),
     info,
     h('div', { class: 'group' }, h('div', { class: 'row' }, h('span', {}, 'Glasses'), glasses)),
     form, account, guidance, actions, message, clock,
-    h('h2', { class: 'group-label' }, 'History'), history, h('div', { class: 'row' }, refresh),
     recovery,
     h('p', { class: 'footnote' }, 'Closing the plugin can end your session. A new session starts with empty History. Save the order reference if an outcome is uncertain.'),
     h('h2', { class: 'group-label' }, 'Lens now'),
     h('div', { class: 'lens' }, h('span', { id: 'preview-icon', class: 'lens__icon' }), h('pre', { id: 'preview', class: 'lens__text' })),
-  ))
+  )
+  const executionPanel = h('section', { 'aria-label': 'Testnet executions' },
+    h('h2', { class: 'group-label' }, 'Testnet executions'), history, h('div', { class: 'row' }, refresh))
+  historyRoot.append(executionPanel)
   let ready = false
   const render = () => {
     const { snapshot, balance, message: text, history: rows, busy, clockOffsetMs, mode, relayIp, monitoringPaused } = client.state
@@ -84,12 +87,16 @@ export function mountPersonalPhone(root: HTMLElement, client: ReturnType<typeof 
     replace.disabled = !ready || busy
     form.hidden = !!snapshot
     actions.hidden = !snapshot && !mode
+    shortcuts.hidden = !snapshot
+    shortcuts.textContent = mode === 'personal' ? 'Open Shortcuts' : 'Open notifications'
+    refresh.disabled = !snapshot || busy
     reconnect.hidden = !snapshot
     reconnect.disabled = busy
     review.hidden = !snapshot || (mode === 'demo' && !snapshot.canTrade)
-    review.disabled = busy || !snapshot?.position || !glassesReady()
+    const outsideLimit = !!snapshot?.position && !validPersonalPosition(snapshot.position)
+    review.disabled = busy || !snapshot?.position || outsideLimit || !glassesReady()
+    review.title = outsideLimit ? 'Position is outside the pilot close limits' : ''
     disconnect.disabled = busy
-    refresh.disabled = !snapshot || busy
     recovery.hidden = mode !== 'personal' || !snapshot
     recover.disabled = busy
     recoveryRef.disabled = busy
@@ -99,7 +106,8 @@ export function mountPersonalPhone(root: HTMLElement, client: ReturnType<typeof 
       balance ? 'Available ' + balance.available.toLocaleString(undefined, { style: 'currency', currency: 'USD' }) : '',
       'Position read at ' + new Date(snapshot.observedAt).toLocaleTimeString(),
     ].filter(Boolean).join(' · ') : ''
-    guidance.textContent = relayIp ? `Use relay IP for the Testnet key allowlist: ${relayIp}` : ''
+    guidance.textContent = outsideLimit ? 'Position is outside the pilot close limits.' : mode === 'personal'
+      ? 'Shortcuts support liquidation distance → Close 100% on G2.' : relayIp ? `Use relay IP for the Testnet key allowlist: ${relayIp}` : ''
     clock.textContent = clockOffsetMs === null ? '' : `Relay clock offset estimate ${clockOffsetMs} ms`
     history.replaceChildren(...(rows.length ? rows.map(r => h('div', { class: 'row' }, h('div', {},
       h('strong', {}, personalStatus(r)),

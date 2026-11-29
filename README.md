@@ -4,7 +4,9 @@ Trading alerts and order confirmations for [Even Realities G2](https://www.evenr
 
 Set a shortcut on your phone. The glasses show what triggered it, and the exact order, before anything is sent.
 
-**[Website demo](https://tradeshortcuts.xyz/sandbox/#liquidation)** · [Try on your G2](docs/judge-testing.md) · [Project site](https://tradeshortcuts.xyz/)
+**[Phone app](https://tradeshortcuts.xyz/phone/)** · **[Website demo](https://tradeshortcuts.xyz/sandbox/#liquidation)** · **[Watch the project pitch](https://x.com/AstralEX163/status/2126603447172841705)** · [Try on your G2](docs/judge-testing.md) · [Project site](https://tradeshortcuts.xyz/)
+
+The hosted phone page connects to the paper server with the address and token shared privately.
 
 ## Features
 
@@ -107,14 +109,14 @@ With voice on, choose **Speak** and say “close” or “закрой” for th
 
 Trade Shortcuts is an **Even Hub Plugin**. The phone runs the plugin and interprets G2/R1 input. Trade Shortcuts Cloud watches the market and evaluates the trader’s rules. Only the trader can authorize a specific proposed action in the official plugin.
 
-**Status as of 29 November 2026.** The local Hybrid pilot provides both connection choices. Personal supports one manually reviewed, locally signed BTCUSDT reduce-only close. Try Demo opens the shared Testnet account in read-only mode. Cloud rule monitoring and capped Demo orders are planned for Phase 3. Installed iOS, Android and physical G2/R1 verification is pending. The published judge walkthrough uses paper positions. [Run the Phase 2 pilot](docs/hybrid-lite-plan.md#run-the-phase-2-pilot-locally)
+**Local Testnet pilot.** Connect one Personal Testnet key, configure a liquidation-distance shortcut and review a capped BTCUSDT close on G2. Try Demo uses a shared Testnet account prepared by the operator. The browser demo uses paper positions. Physical G2/R1, installed iOS and Android, and authenticated exchange execution remain release checks. [Run the Hybrid pilot](docs/hybrid-lite-plan.md#run-the-hybrid-pilot-locally)
 
 ![Target architecture showing local Personal signing, the shared Demo signer and Cloud reconciliation](assets/hybrid-lite.svg)
 
 | Experience | What the trader does | Where the credential and data go |
 | --- | --- | --- |
 | **Connect Bybit Testnet** | Enter one Testnet API key and secret. Review a proposal on G2 and confirm or dismiss it. | The phone holds the secret. Cloud receives the key identifier, short-lived signatures and private account data. The phone checks the displayed terms before signing a write. |
-| **Try Demo** | Join without credentials and view the shared account snapshot. Phase 3 adds a capped Testnet action on G2 and its receipt. | Cloud signs with our Testnet key. The pilot assumes one judge using our Testnet balance and positions. Each session has its own rules, proposals and History. |
+| **Try Demo** | Join without credentials. Review and confirm a capped G2 close when the operator has prepared the shared position. | Cloud signs with our Testnet key. The pilot assumes one judge using our Testnet balance and positions. Each session has its own rules, proposals and History. |
 | **Browser demo today** | Open the liquidation scenario and confirm a paper close. | The exchange and display are simulated in the browser. |
 
 For testing today, use the [browser scenario](https://tradeshortcuts.xyz/sandbox/#liquidation) or the [published judge guide](https://github.com/AstralEX1/trade-shortcuts/blob/main/docs/judge-testing.md) for local QR, simulator and invitation-only Beta. The Beta channel determines the available build.
@@ -130,9 +132,7 @@ Mainnet stays blocked. A future **Hybrid Full** design can add a separate read-o
 ### Demo
 
 ```bash
-git clone https://github.com/AstralEX1/trade-shortcuts.git
-cd trade-shortcuts
-npm run demo
+git clone https://github.com/AstralEX1/trade-shortcuts.git && cd trade-shortcuts && npm run demo
 ```
 
 Wait for the BTC **Near liquidation · half** alert, then confirm **Close 50%** the same way as the [website demo](#website-demo). The fill shows on the lens and in phone History.
@@ -141,7 +141,7 @@ Ctrl+C stops it. Run `npm run demo` again for a fresh demo.
 
 ### On a G2
 
-The [testing guide](docs/judge-testing.md) covers Even Hub Beta and a local QR. The [setup guide](docs/setup.md) covers a persistent server and an installable `.ehpk`.
+Run `npm run demo -- --qr` from the checkout and scan the QR in the Even Realities app. The [testing guide](docs/judge-testing.md) covers Developer Mode, the paper trade walkthrough and Even Hub Beta. The [setup guide](docs/setup.md) covers a persistent server and an installable `.ehpk`.
 
 ### Checks
 

@@ -1,6 +1,6 @@
 import {
   PERSONAL_BALANCE_INTERVAL_MS, PERSONAL_FRESH_MS, PERSONAL_KEY_ID, PERSONAL_ORDER_REF, PERSONAL_PREFIX, PERSONAL_REVIEW_MS, PERSONAL_SYMBOL, PERSONAL_WINDOW_MS,
-  personalClose, samePersonalPosition, validPersonalPosition,
+  personalClose, samePersonalPosition, validPersonalPosition, validPositionSnapshot,
   type HybridLease, type HybridMode, type PersonalBalance, type PersonalMonitorResult, type PersonalMonitorTicket, type PersonalOperation, type PersonalReceipt, type PersonalReview, type PersonalSnapshot, type PersonalTicket,
 } from '../../shared/personal-wire.ts'
 import { importPersonalKey, signPersonal } from './personal-signer.ts'
@@ -34,6 +34,7 @@ export function personalRequest(origin: string): Request {
 
 export function createPersonalClient(o: {
   now?: () => number; request: Request; foreground: () => boolean; changed: () => void
+  sessionChanged?: (session: { mode: HybridMode; token: string } | null) => void
   sign?: typeof signPersonal
 }) {
   const now = o.now ?? Date.now
@@ -52,6 +53,7 @@ export function createPersonalClient(o: {
   const update = (patch: Partial<typeof state>) => { Object.assign(state, patch); o.changed() }
   const serverNow = () => now() + offset
   const call = <T>(route: string, token: string, body?: object) => o.request(route, token, body) as Promise<T>
+  const publishSession = (c: Connection | null) => o.sessionChanged?.(c ? { mode: c.mode, token: c.token } : null)
   const attempt = () => {
     if (inFlight || state.busy) return false
     inFlight = true
@@ -91,6 +93,18 @@ export function createPersonalClient(o: {
     return Number.isSafeInteger(snapshot.observedAt) && age >= -500 && age < PERSONAL_FRESH_MS
   }
 
+  function freezeReview(review: PersonalReview | null | undefined, account: string): PersonalReview | null {
+    if (!review || review.snapshot.account !== account || !fresh(review.snapshot) || !validPersonalPosition(review.snapshot.position) ||
+      !/^[a-f0-9-]{36}$/.test(review.id) || !PERSONAL_ORDER_REF.test(review.orderLinkId) ||
+      !Number.isSafeInteger(review.expiresAt) || review.expiresAt <= serverNow() || review.expiresAt - serverNow() > PERSONAL_REVIEW_MS + 500) return null
+    const rule = review.rule
+    if (rule && (!/^[A-Za-z0-9_-]{1,128}$/.test(rule.id) || !Number.isSafeInteger(rule.version) ||
+      typeof rule.title !== 'string' || rule.title.length > 200 || typeof rule.reason !== 'string' || rule.reason.length > 200)) return null
+    const position = Object.freeze({ ...review.snapshot.position })
+    const snapshot = Object.freeze({ ...review.snapshot, position })
+    return Object.freeze({ ...review, ...(rule && { rule: Object.freeze({ ...rule }) }), snapshot })
+  }
+
   async function refreshHistory(c: Connection) {
     const data = await call<{ history: PersonalReceipt[] }>('history', c.token)
     if (connection === c) update({ history: data.history })
@@ -103,9 +117,17 @@ export function createPersonalClient(o: {
   }
 
   const pauseMonitoring = () => {
-    if (state.snapshot?.canMonitor && !state.monitoringPaused) {
+    if (state.snapshot && !state.monitoringPaused) {
       update({ monitoringPaused: true, balance: null, snapshot: { ...state.snapshot, position: null } })
     }
+  }
+
+  function endSession(c: Connection) {
+    if (connection !== c) return
+    generation++
+    connection = null
+    publishSession(null)
+    update({ mode: null, relayIp: '', replaceNeeded: false, snapshot: null, balance: null, review: null, history: [], lastProposalId: '', monitoringPaused: false, message: 'Session ended. Connect again.' })
   }
 
   function makeConnection(raw: LeaseReply, mode: HybridMode): Connection {
@@ -119,7 +141,7 @@ export function createPersonalClient(o: {
 
   function validSnapshot(snapshot: PersonalSnapshot, mode: HybridMode) {
     return !!snapshot && typeof snapshot.account === 'string' && snapshot.account.length > 0 && snapshot.account.length <= 128 &&
-      Number.isSafeInteger(snapshot.observedAt) && (!snapshot.position || validPersonalPosition(snapshot.position)) &&
+      Number.isSafeInteger(snapshot.observedAt) && (!snapshot.position || validPositionSnapshot(snapshot.position)) &&
       (mode === 'demo' || /^…\d{4}$/.test(snapshot.account))
   }
 
@@ -168,6 +190,7 @@ export function createPersonalClient(o: {
         const { connection: snapshot } = await read<{ connection: PersonalSnapshot }>(c, slot, [{ kind: 'keyInfo' }, ...positionOps])
         if (!foreground(mark) || !fresh(snapshot) || !validSnapshot(snapshot, 'personal')) throw new Error()
         connection = c
+        publishSession(c)
         update({ mode: 'personal', relayIp: c.relayIp, replaceNeeded: false, monitoringPaused: false,
           snapshot, balance: null, message: snapshot.position ? 'Testnet connected' : 'Testnet connected · no BTCUSDT position' })
         await refreshHistory(c).catch(() => {})
@@ -194,11 +217,13 @@ export function createPersonalClient(o: {
         connection = c
         const { connection: snapshot } = await call<{ connection: PersonalSnapshot }>('demo', c.token, {})
         if (!foreground(mark) || !fresh(snapshot) || !validSnapshot(snapshot, 'demo')) throw new Error()
+        publishSession(c)
         update({ mode: 'demo', relayIp: c.relayIp, replaceNeeded: false, snapshot, message: snapshot.canTrade ? 'Shared Testnet account connected' : 'Shared Testnet account connected · read-only' })
         await refreshHistory(c).catch(() => {})
       } catch (error) {
         if (c) await call('disconnect', c.token, {}).catch(() => {})
         connection = null
+        publishSession(null)
         update({ mode: null, relayIp: '', replaceNeeded: false, snapshot: null, review: null, history: [], lastProposalId: '', message: demoMessage(error) })
       } finally {
         done()
@@ -207,6 +232,7 @@ export function createPersonalClient(o: {
     async resume() {
       const resumeToken = connection?.resumeToken
       if (!resumeToken || !attempt()) return
+      publishSession(null)
       connection = null
       update({ snapshot: null, balance: null, review: null, history: [], lastProposalId: '', replaceNeeded: false })
       const mark = ++generation
@@ -225,12 +251,14 @@ export function createPersonalClient(o: {
         if (c.mode === 'demo') {
           const { connection: snapshot } = await call<{ connection: PersonalSnapshot }>('demo', c.token, {})
           if (!foreground(mark) || !fresh(snapshot) || !validSnapshot(snapshot, 'demo')) throw new Error()
+          publishSession(c)
           update({ snapshot, message: snapshot.canTrade ? 'Shared Testnet account connected' : 'Shared Testnet account connected · read-only' })
           await refreshHistory(c).catch(() => {})
         }
       } catch {
         if (c) await call('disconnect', c.token, {}).catch(() => {})
         connection = null
+        publishSession(null)
         update({ mode: null, relayIp: '', replaceNeeded: false, snapshot: null, review: null, history: [], lastProposalId: '', message: 'Could not resume the Testnet session.' })
       } finally {
         done()
@@ -239,25 +267,37 @@ export function createPersonalClient(o: {
     async pollAccount() {
       const c = connection
       const before = state.snapshot
-      if (!c || !c.key || c.mode !== 'personal' || !before?.canMonitor) return
-      if (!o.foreground() || !fresh(before)) pauseMonitoring()
+      if (!c || !o.foreground()) return
+      if (before && !fresh(before)) pauseMonitoring()
       if (state.balance && !freshBalance(state.balance)) update({ balance: null })
       if (!o.foreground() || monitoring || inFlight) return
       monitoring = true
       const mark = generation
       try {
+        if (c.mode === 'demo') {
+          const { connection: snapshot } = await call<{ connection: PersonalSnapshot }>('demo', c.token, {})
+          if (!foreground(mark) || !fresh(snapshot) || !validSnapshot(snapshot, 'demo')) return
+          if (state.review) return
+          update({ snapshot, monitoringPaused: false })
+          return
+        }
+        if (!c.key || !c.apiKey || !before?.canMonitor) return
         const requestBalance = before.canMonitorBalance === true
         const ticket = await challenge<PersonalMonitorTicket>('monitor-ticket', c.token, requestBalance ? { balance: true } : {})
         const active = () => foreground(mark) && !inFlight
         const withBalance = requestBalance && ticket.withBalance === true
         if (!active() || ticket.withBalance && !requestBalance) return
         const operations = withBalance ? [...positionOps, { kind: 'wallet' } as const] : positionOps
-        const { monitor: snapshot, balance } = await read<PersonalMonitorResult>(c, ticket, operations, active)
+        const { monitor: snapshot, balance, review } = await read<PersonalMonitorResult>(c, ticket, operations, active)
         if (!active() || !validSnapshot(snapshot, 'personal') || snapshot.account !== before.account ||
           !snapshot.canMonitor || !fresh(snapshot)) return
+        const automatic = freezeReview(review, before.account)
+        const nextReview = automatic ?? (state.review?.rule ? null : state.review)
         const available = withBalance ? balance : state.balance
-        update({ snapshot, balance: freshBalance(available) ? available : null, monitoringPaused: false })
-      } catch {
+        update({ snapshot: nextReview?.snapshot ?? snapshot, balance: freshBalance(available) ? available : null, monitoringPaused: false,
+          review: nextReview, ...(automatic ? { message: 'Review on glasses' } : state.review?.rule && !nextReview ? { message: 'Review ended. Open a new review.' } : {}) })
+      } catch (error) {
+        if (error instanceof RelayError && error.status === 404) endSession(c)
         if (connection === c && state.snapshot && !fresh(state.snapshot)) pauseMonitoring()
       } finally {
         monitoring = false
@@ -288,7 +328,8 @@ export function createPersonalClient(o: {
           review.expiresAt - serverNow() > PERSONAL_REVIEW_MS + 500) throw new Error()
         const snapshot = Object.freeze({ ...review.snapshot, position: Object.freeze({ ...review.snapshot.position }) })
         update({ snapshot, monitoringPaused: false, review: Object.freeze({ ...review, snapshot }), message: 'Review on glasses' })
-      } catch {
+      } catch (error) {
+        if (error instanceof RelayError && error.status === 404) endSession(c)
         update({ message: 'Review unavailable. Check the position and any unresolved order in History.' })
       } finally {
         done()
@@ -382,6 +423,7 @@ export function createPersonalClient(o: {
       generation++
       const c = connection
       connection = null
+      publishSession(null)
       offset = 0
       lastSignedAt = 0
       update({ mode: null, relayIp: '', replaceNeeded: false, review: null, snapshot: null, balance: null, history: [], lastProposalId: '', message: 'Disconnected', clockOffsetMs: null, monitoringPaused: false })

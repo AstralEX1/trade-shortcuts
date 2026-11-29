@@ -4,7 +4,7 @@ import type { AlertDetails, ApiKeyInfo } from './types.ts'
 import { PHRASE, type Command, type Session } from './session.ts'
 import { StoreError, validateSettings, type Store } from './store.ts'
 import type { createNotifier } from './notify.ts'
-import { ACTION_TITLE, TEMPLATES, catalog, type Draft } from './registry.ts'
+import { ACTION_TITLE, TEMPLATES, catalog, type Draft, type Template } from './registry.ts'
 import { validateShortcut } from './validate.ts'
 import { actionSummary, conditionSummary, executionLine } from './proposals.ts'
 import { answerOf, closeIntent } from './rules.ts'
@@ -71,7 +71,7 @@ export type Transcribe = (pcm: Uint8Array) => Promise<string>
 type Notifier = ReturnType<typeof createNotifier>
 
 type ApiDependencies = {
-  session: Session; store: Store; token: string
+  session: Session; store: Store; token: string; publicDemo?: boolean
   notifier?: Notifier; transcribe?: Transcribe; source?: string; apiKeyInfo?: () => Promise<ApiKeyInfo>
 }
 
@@ -81,7 +81,7 @@ export function createServer(d: ApiDependencies): Server {
 }
 
 /** A scoped caller must authorize the owner before invoking the handler. */
-export function createApiHandler(d: ApiDependencies, scope?: { active(): boolean }) {
+export function createApiHandler(d: ApiDependencies, scope?: { active(): boolean; templates?: Template[]; supports?(rule: ReturnType<Store['listShortcuts']>[number]): boolean }) {
   const { session, store } = d
   const active = () => {
     if (scope && !scope.active()) throw new HttpError(404, 'Not found')
@@ -116,7 +116,7 @@ export function createApiHandler(d: ApiDependencies, scope?: { active(): boolean
     }
     const path = url.pathname
     if (!path.startsWith('/api/')) return send(res, 404, { error: 'Not found' })
-    if (!scope && !authorized(req.headers.authorization, d.token)) return send(res, 401, { error: 'Unauthorized' })
+    if (!scope && !d.publicDemo && !authorized(req.headers.authorization, d.token)) return send(res, 401, { error: 'Unauthorized' })
 
     try {
       active()
@@ -199,12 +199,12 @@ export function createApiHandler(d: ApiDependencies, scope?: { active(): boolean
         if (typeof b.command !== 'string' || !Object.hasOwn(PHRASE, b.command)) throw new HttpError(400, 'Expected {command: "stop" | "lock" | "close"}')
         const at = b.position as { symbol?: unknown; positionIdx?: unknown } | undefined
         if (at !== undefined && (typeof at?.symbol !== 'string' || !Number.isInteger(at.positionIdx))) throw new HttpError(400, 'Expected {position: {symbol, positionIdx}}')
-        return send(res, 200, await session.command(b.command as Command, at as { symbol: string; positionIdx: number } | undefined))
+        return send(res, 200, await session.command(b.command as Command, at as { symbol: string; positionIdx: number } | undefined, b.source === 'voice' ? 'voice' : undefined))
       }
 
       // Shortcuts, editor
       if (route === 'GET /api/catalog') return send(res, 200, catalog())
-      if (route === 'GET /api/templates') return send(res, 200, TEMPLATES.map(t => ({ ...t, ...lines(t.draft) })))
+      if (route === 'GET /api/templates') return send(res, 200, (scope?.templates ?? TEMPLATES).map(t => ({ ...t, ...lines(t.draft) })))
       if (route === 'GET /api/shortcuts') return send(res, 200, store.listShortcuts().map(tile))
       if (route === 'POST /api/shortcuts/validate') {
         const b = await json(req)
@@ -213,7 +213,14 @@ export function createApiHandler(d: ApiDependencies, scope?: { active(): boolean
       }
       if (route === 'POST /api/shortcuts') {
         const b = await json(req)
-        if (typeof b.templateId === 'string') return send(res, 201, tile(store.createFromTemplate(b.templateId)))
+        if (typeof b.templateId === 'string') {
+          if (!scope?.templates) return send(res, 201, tile(store.createFromTemplate(b.templateId)))
+          const template = scope.templates.find(t => t.id === b.templateId)
+          if (!template) throw new HttpError(404, 'Template not available')
+          const created = store.createShortcut({ ...template.draft, name: template.sub })
+          if (!created.ok) throw new HttpError(400, 'Invalid template')
+          return send(res, 201, tile(created.shortcut))
+        }
         const r = store.createShortcut(b)
         return r.ok ? send(res, 201, tile(r.shortcut)) : send(res, 400, { error: r.issues[0]?.message ?? 'Invalid shortcut', issues: r.issues })
       }
@@ -232,6 +239,10 @@ export function createApiHandler(d: ApiDependencies, scope?: { active(): boolean
         }
         if (req.method === 'POST' && (verb === 'enable' || verb === 'pause')) {
           const b = await json(req)
+          const rule = store.getShortcut(id)
+          if (verb === 'enable' && rule && scope?.supports && !scope.supports(rule)) {
+            throw new HttpError(409, 'Personal Testnet supports liquidation-distance rules that close 100% on G2')
+          }
           return send(res, 200, tile(store.setEnabled(id, verb === 'enable', b.version === undefined ? undefined : version(b.version))))
         }
         if (req.method === 'POST' && verb === 'test') return send(res, 200, await session.test(id))
@@ -274,7 +285,7 @@ export function createApiHandler(d: ApiDependencies, scope?: { active(): boolean
         d.notifier?.seen('app')
         const on = store.settings().notifications.app
         const after = num('after') ?? 0
-        const afterId = scope ? url.searchParams.get('afterId') ?? undefined : undefined
+        const afterId = url.searchParams.get('afterId') ?? undefined
         if (afterId && store.alert(afterId)?.createdAt !== after) throw new HttpError(404, 'Not found')
         return send(res, 200, on ? store.alertsAfter(after, 50, afterId) : [])
       }

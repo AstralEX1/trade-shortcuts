@@ -10,7 +10,7 @@ import type { PersonalRequest } from '../src/personal-bybit.ts'
 const syntheticSecret = 'synthetic-secret-for-redaction'
 const apiKey = 'synthetic-personal-key'
 const uid = '12345'
-const position = { symbol: 'BTCUSDT', positionIdx: 0, side: 'Buy', size: '0.004', seq: 11, markPrice: '50000' }
+const position = { symbol: 'BTCUSDT', positionIdx: 0, side: 'Buy', size: '0.004', seq: 11, markPrice: '50000', liqPrice: '49000' }
 const permissions = { ContractTrade: ['Order', 'Position'], Wallet: [] as string[] }
 const account = { unifiedMarginStatus: 5, marginMode: 'REGULAR_MARGIN', isMasterTrader: false }
 const instrument = { symbol: 'BTCUSDT', status: 'Trading', contractType: 'LinearPerpetual', settleCoin: 'USDT',
@@ -118,8 +118,12 @@ test('Personal HTTP relay isolates owners and journals a single uncertain write,
   await connect(422)
   assert.equal(reads - beforeRejectedConnection, 1, 'Check key identity and permissions before forwarding any account or position read')
   mode = 'normal'
+  livePosition = { ...position, size: '0.02' }
   const connection = await connect()
-  assert.equal(connection.connection.position.qty, '0.004')
+  assert.equal(connection.connection.position.qty, '0.02')
+  const oversized = await call('review-ticket', {}, token)
+  await call('read', { ticket: oversized.ticket, envelopes: [signedAccount(), signedPosition()] }, token, 422)
+  livePosition = position
   assert.equal(connection.connection.canMonitor, true)
   const { ticket: monitorTicket } = await call('monitor-ticket', {}, token)
   await call('monitor-ticket', {}, token, 429)
@@ -159,6 +163,41 @@ test('Personal HTTP relay isolates owners and journals a single uncertain write,
   assert.deepEqual((await call('history', undefined, token)).history, [])
   assert.ok(!JSON.stringify(connection).includes(apiKey))
 
+  const templates = await fetch(url.replace('/api/v1/personal/', '') + '/api/v1/owner/templates', {
+    headers: { authorization: 'Bearer ' + token },
+  }).then(res => res.json())
+  assert.equal(templates.length, 1)
+  assert.deepEqual(templates[0].draft.action, { type: 'CLOSE_POSITION', percent: '100' })
+  const created = await fetch(url.replace('/api/v1/personal/', '') + '/api/v1/owner/shortcuts', {
+    method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer ' + token },
+    body: JSON.stringify({ name: 'Risk close', scope: { type: 'ALL_POSITIONS' },
+      conditions: { logic: 'ALL', items: [{ id: 'c1', type: 'NEAR_LIQUIDATION', distancePct: '3' }] },
+      action: { type: 'CLOSE_POSITION', percent: '100' },
+      trigger: { mode: 'ON_ENTRY' }, delivery: { glasses: true, phone: true } }),
+  })
+  assert.equal(created.status, 201)
+  const rule = await created.json()
+  const enabled = await fetch(url.replace('/api/v1/personal/', '') + '/api/v1/owner/shortcuts/' + rule.id + '/enable', {
+    method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer ' + token },
+    body: JSON.stringify({ version: rule.version }),
+  })
+  assert.equal(enabled.status, 200)
+  now += 2000
+  const { ticket: autoTicket } = await call('monitor-ticket', {}, token)
+  const automatic = await call('read', { ticket: autoTicket, envelopes: [signedAccount(), signedPosition()] }, token)
+  assert.equal(automatic.review?.rule?.title, 'Risk close')
+  assert.equal(automatic.review.snapshot.position.qty, '0.004')
+  assert.equal(writes, 0)
+  const reservedAuto = await call('reserve', { proposalId: automatic.review.id }, token)
+  livePosition = { ...position, liqPrice: '40000' }
+  await call('read', { ticket: reservedAuto.ticket, envelopes: [signedAccount(), signedPosition()] }, token, 409)
+  assert.equal(writes, 0)
+  livePosition = position
+
+  for (let i = 0; i < 181; i++) await call('history', undefined, '', 404)
+  for (let i = 0; i < 140; i++) await call('monitor-ticket', {}, token, 429)
+  assert.equal((await call('history', undefined, token)).history.length, 1)
+
   const startReview = async (expected = 200) => {
     const { ticket } = await call('review-ticket', {}, token)
     const res = await call('read', { ticket, envelopes: [signedAccount(), signedPosition()] }, token, expected)
@@ -180,7 +219,16 @@ test('Personal HTTP relay isolates owners and journals a single uncertain write,
   assert.equal(writes, 0)
   livePosition = position
 
-  review = await startReview()
+  // A false observation rearms the existing ON_ENTRY policy for the next match.
+  livePosition = { ...position, liqPrice: '40000' }
+  now += 60_001
+  const reset = await call('monitor-ticket', {}, token)
+  assert.equal((await call('read', { ticket: reset.ticket, envelopes: [signedAccount(), signedPosition()] }, token)).review, null)
+  livePosition = position
+  now += 60_001
+  const nextAuto = await call('monitor-ticket', {}, token)
+  review = (await call('read', { ticket: nextAuto.ticket, envelopes: [signedAccount(), signedPosition()] }, token)).review
+  assert.equal(review.rule.title, 'Risk close')
   ref = review.orderLinkId
   reservation = await call('reserve', { proposalId: review.id }, token)
   const duplicate = await call('reserve', { proposalId: review.id }, token)
@@ -201,6 +249,7 @@ test('Personal HTTP relay isolates owners and journals a single uncertain write,
   assert.equal(writes, 0)
   const submitted = await call('submit', { proposalId: review.id, envelope }, token)
   assert.equal(submitted.receipt.status, 'UNKNOWN')
+  assert.equal(submitted.receipt.ruleTitle, 'Risk close')
   assert.equal(lastWriteDeadline, envelope.timestamp + 3000)
   assert.equal((await call('submit', { proposalId: review.id, envelope }, token)).receipt.id, submitted.receipt.id)
   // A retry may recover an execution, but its submitted bytes still have to match the reserved close.

@@ -40,13 +40,11 @@ const PAUSE_MS = 15 * 60_000
 const BLINK_MS = 400 // one on/off step of the new-alert blink (matic-even H1 used 400 ms)
 const SWIPE_GATE_MS = 700 // one long swipe arrives as several scroll events (matic-even H12)
 const CURSOR_IDLE_MS = 8000 // `>` left on an action goes back to Dismiss: a stray swipe must not arm the next tap
-// shortcut: the state has no status for a card that left the queue, so one that leaves this close to its expiry counts as expired
-// (server tick 2 s + lens poll 1 s); ask the server for the card's last status if a withdrawn card must say why
 const EXPIRY_SLACK_MS = 3000
 /** Results that no longer change: polling the execution stops. */
-const FINAL: ExecutionStatus[] = ['FILLED', 'APPLIED', 'REJECTED', 'SIMULATED']
+const FINAL: ExecutionStatus[] = ['FILLED', 'APPLIED', 'PARTIALLY_FILLED_CANCELLED', 'REJECTED', 'SIMULATED']
 /** Results that went through: the lens goes back to Main on its own after NOTE_MS. */
-const DONE: ExecutionStatus[] = ['FILLED', 'APPLIED']
+const DONE: ExecutionStatus[] = ['FILLED', 'APPLIED', 'PARTIALLY_FILLED_CANCELLED']
 /** How long a done result waits for its receipt (the server reads Bybit's position on its next 2 s poll). */
 const RECEIPT_WAIT_MS = 6000
 /** When the result on the lens turned done; 0 until then. */
@@ -103,8 +101,8 @@ let hide = ''
 let cursor = { key: '', at: 0 }
 let mic: 'off' | 'starting' | 'on' | 'stopping' | 'sending' = 'off'
 let micAttempt = 0
-let voiceInForeground = true
-const canUseVoice = () => voiceInForeground && !document.hidden && !quit
+// Foreground events also describe the system menu overlay. WebView visibility owns background audio.
+const canUseVoice = () => !document.hidden && !quit && wear.inUse
 let audio: Uint8Array[] = []
 let listenTimer: ReturnType<typeof setTimeout> | undefined
 let voiceNote = { text: '', until: 0 }
@@ -113,18 +111,14 @@ const pausedMin = () => Math.max(0, Math.ceil((pausedUntil - Date.now()) / 60_00
 /** The server has no speech key. The phone status line uses this. */
 const noVoice = () => state?.voice === false
 /** The mic may open: the server can transcribe, and voice answers are on. Speak uses the same switch. */
-const speakOn = () => !noVoice() && api.voiceAnswersOn()
+const speakOn = () => !import.meta.env.TRADE_SHORTCUTS_SANDBOX && !noVoice() && api.voiceAnswersOn()
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms))
 const CALL_MS = 3000 // a BLE reply can get lost; without a cap one lost reply froze the lens for good
 /** A bridge call that does not answer in time counts as failed, so the next draw can try again. */
 const timed = <T>(call: Promise<T>, ms = CALL_MS) =>
   Promise.race([call, sleep(ms).then((): never => { throw new Error('No reply from the glasses') })])
 let queue: Promise<unknown> = Promise.resolve()
-/**
- * Every bridge call goes through here, one at a time (glasses-ui: concurrent render and storage calls can drop the link).
- * The cap counts from when the call starts, not from when it was queued.
- * shortcut: a timed-out call is not cancelled, so the next one may overlap a late reply; the SDK has no cancel
- */
+
 function call<T>(f: () => Promise<T>, ms = CALL_MS): Promise<T> {
   const run = queue.then(() => timed(f(), ms))
   queue = run.catch(() => {})
@@ -132,8 +126,6 @@ function call<T>(f: () => Promise<T>, ms = CALL_MS): Promise<T> {
 }
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T
-
-// ── glasses ────────────────────────────────────────────────
 
 /** `capture`: the one box that takes input; it holds one line, so a swipe has nothing to scroll. */
 type Box = { name: string; x: number; y: number; w: number; h: number; capture?: true }
@@ -143,8 +135,6 @@ const HINT: Box = { name: 'hint', x: 16, y: 248, w: 544, h: 32 }
 const LAYOUTS: Record<Layout, Box[]> = {
   quiet: [
     { name: 'top', x: 16, y: 16, w: 544, h: 32, capture: true },
-    { name: 'risk', x: 16, y: 210, w: 544, h: 32 },
-    HINT,
   ],
   // A header-less table, one box per column so rows line up; losses and gains are separate boxes, so a loss can be brighter.
   main: [
@@ -174,9 +164,9 @@ const LAYOUTS: Record<Layout, Box[]> = {
     HINT,
   ],
   review: [
-    { name: 'frame', x: 16, y: 16, w: 544, h: 112 },
+    { name: 'frame', x: 16, y: 16, w: 544, h: 128 },
     { name: 'ask', x: 96, y: 24, w: 456, h: 32 },
-    { name: 'terms', x: 96, y: 56, w: 456, h: 64 },
+    { name: 'terms', x: 96, y: 56, w: 456, h: 80 },
     { name: 'opt1', x: 16, y: 152, w: 544, h: 32, capture: true },
     { name: 'opt2', x: 16, y: 184, w: 544, h: 32 },
     HINT,
@@ -233,6 +223,7 @@ let updatePersonalPhone = () => {}
 const personal = personalMode ? createPersonalClient({
   request: personalRequest(api.DEFAULT_SERVER),
   foreground: () => personalHostVisible && exiting === 'none' && personalWindowVisible && !document.hidden && !quit,
+  sessionChanged: session => session ? api.setOwnerSession(api.DEFAULT_SERVER, session.token) : api.clearOwnerSession(),
   changed: () => { updatePersonalPhone(); void draw() },
 }) : null
 const current = () => {
@@ -245,7 +236,7 @@ const current = () => {
   return screen(state, {
     offline, voice: voiceText(), pausedMin: pausedMin(), focus: focusIndex(), detail: detailOpen, needToken, hints: api.hintsOn(), now: Date.now(),
     outcome: outcome ?? undefined, review, pick, hide, cursor,
-    quiet: api.quietModeOn(), positionsOpen,
+    quiet: !api.positionsAlwaysOn(), positionsOpen,
   })
 }
 /** A new key needs a rebuild: another layout or card, and a rebuild is the only way to set the menu. */
@@ -444,7 +435,6 @@ let trackingExecution = false
 async function poll(force = false) {
   await settingsReady
   if (polling || quit || (!force && !wear.inUse)) return // off or in the case: nobody sees the lens
-  if (!api.quietModeOn()) positionsOpen = false
   if (cursor.at && Date.now() - lastSwipe > CURSOR_IDLE_MS) cursor = { key: '', at: 0 }
   polling = true
   const was = current().card // the alert on the lens before this state
@@ -488,8 +478,6 @@ async function poll(force = false) {
   if (needToken || offline) $<HTMLDetailsElement>('server-box').open = true // a problem opens it; it never closes under you
   await draw()
 }
-
-// ── voice: a card listens for yes or no; Speak listens for a close the server already classified ──
 
 async function startListening(ms: number, target: Listen) {
   if (!bridge || mic !== 'off' || !canUseVoice() || !speakOn()) return
@@ -571,7 +559,7 @@ function positionForClose(coinName?: string) {
 
 /** Menu and spoken close share this. The card still has to be confirmed. `position` keeps one; omitted means every position. */
 let asking = false
-async function raiseCommand(kind: Command, position?: { symbol: string; positionIdx: number }) {
+async function raiseCommand(kind: Command, position?: { symbol: string; positionIdx: number }, source?: 'voice') {
   if (asking) return
   asking = true
   const label = kind === 'close' ? 'Close' : 'Menu'
@@ -579,7 +567,7 @@ async function raiseCommand(kind: Command, position?: { symbol: string; position
     pausedUntil = 0 // you asked for this card: show it
     note('One moment…', Infinity)
     await draw()
-    await api.command(kind, position)
+    await api.command(kind, position, source)
     note('', 0) // the server's toast says what it queued
   } catch (e) {
     note(`${label}: ${(e as Error).message}`)
@@ -598,16 +586,16 @@ function onSpokenClose(r: VoiceReply) {
     note(r.heard ? `Heard "${r.heard}" · say close` : 'Heard nothing · say close')
     return draw()
   }
-  if (intent.all) return raiseCommand('close')
+  if (intent.all) return raiseCommand('close', undefined, 'voice')
   const p = positionForClose(intent.coin)
   if (!p) {
     note(intent.coin ? `No ${intent.coin.toUpperCase()} position` : 'No position to close')
     return draw()
   }
-  return raiseCommand('close', p)
+  return raiseCommand('close', p, 'voice')
 }
 
-/** One transcript, one target. A card that arrived during Speak still takes a plain yes or no. */
+/** Speak handles commands. An alert answer belongs to the card that opened its mic. */
 async function onTranscript(target: Listen, r: VoiceReply) {
   const open = current()
   if (target.kind === 'close') {
@@ -627,7 +615,6 @@ async function onAnswer(cardId: string, r: VoiceReply) {
   note(r.heard ? `Heard "${r.heard}" · tap to answer` : 'Heard nothing · tap to answer')
 }
 
-/** Spoken yes: every action waits COUNTDOWN_MS on the lens before the confirm goes out, as a misheard word is likelier than a stray tap. */
 function startCountdown(card: Proposal) {
   countdown = { card, ends: Date.now() + COUNTDOWN_MS }
   clearInterval(countdownTimer)
@@ -743,7 +730,7 @@ async function onEvent(event: Parameters<Parameters<EvenAppBridge['onEvenHubEven
 
   if (is(OsEventTypeList.ABNORMAL_EXIT_EVENT)) {
     void interruptVoice()
-    page = '-' // the host dropped the page: the next draw rebuilds it
+    if (page) page = '-' // the host dropped an existing page
     return
   }
   const life = LIFECYCLE.find(is)
@@ -756,19 +743,15 @@ async function onEvent(event: Parameters<Parameters<EvenAppBridge['onEvenHubEven
       void interruptVoice()
       return
     }
-    if (life === OsEventTypeList.FOREGROUND_ENTER_EVENT) voiceInForeground = true
     if (quit && life === OsEventTypeList.FOREGROUND_ENTER_EVENT) {
       quit = false // the host kept the WebView and opened the app again
       shown = {}
       page = '-'
       return poll()
     }
-    if (act === 'pass' && life === OsEventTypeList.FOREGROUND_EXIT_EVENT) {
-      voiceInForeground = false
-      void interruptVoice()
-    }
     if (act === 'ignore') return // the exit dialogue just appeared: a rebuild behind it only loses the images
     if (act === 'show' || act === 'resume') {
+      if (!page && bridge) await openLens(bridge)
       if (act === 'show') {
         shown = {}
         page = '-' // rebuild from scratch: an alert comes back on Dismiss with a fresh settle time
@@ -786,9 +769,10 @@ async function onEvent(event: Parameters<Parameters<EvenAppBridge['onEvenHubEven
   const swipe = is(OsEventTypeList.SCROLL_TOP_EVENT) ? 0 : is(OsEventTypeList.SCROLL_BOTTOM_EVENT) ? 1 : null
   const sc = current()
   if (sc.layout === 'main' || sc.layout === 'quiet') {
-    if (api.quietModeOn() && page !== pageKey(sc)) return
+    const quiet = !api.positionsAlwaysOn()
+    if (quiet && page !== pageKey(sc)) return
     if (is(OsEventTypeList.DOUBLE_CLICK_EVENT)) {
-      if (sc.layout === 'main' && api.quietModeOn()) { positionsOpen = false; return draw() }
+      if (sc.layout === 'main' && quiet) { positionsOpen = false; return draw() }
       // A root-page double tap must open the host's exit dialogue (Even Hub review).
       if (exiting === 'asked') return // the dialogue is already on its way
       exiting = 'asked'
@@ -796,11 +780,11 @@ async function onEvent(event: Parameters<Parameters<EvenAppBridge['onEvenHubEven
       if (bridge) call(() => bridge!.shutDownPageContainer(1)).then(ok => { if (!ok) exiting = 'none' }, () => { exiting = 'none' })
       return
     }
-    if (offline || needToken) return // only the problem line is on screen: a tap or swipe must not move the hidden table
     if (sc.layout === 'quiet') {
-      if (state?.updatedAt && !state.error && is(OsEventTypeList.CLICK_EVENT)) { positionsOpen = true; return draw() }
+      if (is(OsEventTypeList.CLICK_EVENT)) { positionsOpen = true; return draw() }
       return
     }
+    if (offline || needToken) return // only the problem line is on screen: a tap or swipe must not move the hidden table
     if (is(OsEventTypeList.CLICK_EVENT)) {
       const n = state?.positions.length ?? 0
       if (!n) return // nothing to open; Speak is on the menu
@@ -947,6 +931,36 @@ function moveFocus(dir: 1 | -1) {
   return draw()
 }
 
+let openingLens = false
+let retryLensOpen = false
+async function openLens(b: EvenAppBridge) {
+  if (page || quit) return
+  if (openingLens) { retryLensOpen = true; return }
+  openingLens = true
+  try {
+    do {
+      retryLensOpen = false
+      const sc = current()
+      shown = boxText(sc)
+      shownTone = { ...sc.tone }
+      let result = await call(() => b.createStartUpPageContainer(new CreateStartUpPageContainer(layout(sc, shown)))).catch(() => null)
+      // The start-up page exists once per session. After a WebView reload the host answers 1 (invalid) and the lens would keep
+      // the old page for good, so rebuild the existing one instead.
+      if (result === 1 && (await call(() => b.rebuildPageContainer(new RebuildPageContainer(layout(sc, shown)))).catch(() => false))) result = 0
+      if (result === 0) {
+        page = pageKey(sc)
+        pageSince = Date.now()
+        if (sc.icon) await sendIcon(sc.icon)
+        if (!personal) enableGlassesTest() // only this WebView is on the glasses; a plain browser must not send the test there
+      }
+      $('glasses').textContent = result === 0 ? 'Glasses connected' : result === null ? 'Glasses not answering' : `Glasses not connected (code ${result})`
+    } while (retryLensOpen && !page && !quit && wear.inUse)
+  } finally {
+    openingLens = false
+    retryLensOpen = false
+  }
+}
+
 async function startGlasses() {
   try {
     bridge = await Promise.race([
@@ -964,36 +978,28 @@ async function startGlasses() {
   const stored = { getLocalStorage: (k: string) => b.getLocalStorage(k), setLocalStorage: (k: string, v: string) => call(() => b.setLocalStorage(k, v)) }
   if (!personal) await call(() => api.loadSettings(stored)).catch(() => {}) // before the first request: the token lives here
   settingsLoaded()
-  const sc = current()
-  shown = boxText(sc)
-  shownTone = { ...sc.tone }
-  let result = await call(() => b.createStartUpPageContainer(new CreateStartUpPageContainer(layout(sc, shown)))).catch(() => null)
-  // The start-up page exists once per session. After a WebView reload the host answers 1 (invalid) and the lens would keep
-  // the old page for good, so rebuild the existing one instead.
-  if (result === 1 && (await call(() => b.rebuildPageContainer(new RebuildPageContainer(layout(sc, shown)))).catch(() => false))) result = 0
-  if (result === 0) {
-    page = pageKey(sc)
-    pageSince = Date.now()
-    if (sc.icon) await sendIcon(sc.icon)
-    if (!personal) enableGlassesTest() // only this WebView is on the glasses; a plain browser must not send the test there
-  }
-  // A refused host (a normal browser has no Flutter handler) stays quiet. page '' makes draw skip the bridge,
-  // so it does not rebuild once a second for the rest of the session.
-  $('glasses').textContent = result === 0 ? 'Glasses connected' : result === null ? 'Glasses not answering' : `Glasses not connected (code ${result})`
-  if (!personal) api.countLaunch() // after the start-up page and its images: a storage write next to them can drop the link
   bridge.onEvenHubEvent(e => void onEvent(e))
-  const status = (await call(() => b.getDeviceInfo()).catch(() => null))?.status
-  if (status) wear.update(status)
-  updatePersonalPhone()
-  bridge.onDeviceStatusChanged(s => {
+  bridge.onDeviceStatusChanged(async s => {
     if (personal) {
       if (!wear.update(s)) personal.invalidate()
+      if (wear.inUse && !page && s.connectType === 'connected') await openLens(b)
       updatePersonalPhone()
       return
     }
     const was = wear.inUse
-    if (wear.update(s) && !was) void poll() // just put on: fresh numbers now, not on the next tick
+    if (!wear.update(s)) { void interruptVoice(); return }
+    if (!page && s.connectType === 'connected') await openLens(b)
+    if (!was) void poll()
   })
+  await openLens(b)
+  if (!personal) api.countLaunch()
+  const status = (await call(() => b.getDeviceInfo()).catch(() => null))?.status
+  if (status) {
+    const inUse = wear.update(status)
+    if (!inUse) personal ? personal.invalidate() : void interruptVoice()
+    else if (!page && status.connectType === 'connected') await openLens(b)
+    if (personal) updatePersonalPhone()
+  }
 }
 
 if (import.meta.env.MODE === 'personal-direct') {
@@ -1003,7 +1009,13 @@ if (import.meta.env.MODE === 'personal-direct') {
   window.addEventListener('pagehide', () => personal.invalidate())
   window.addEventListener('blur', () => { personalWindowVisible = false; personal.invalidate() })
   window.addEventListener('focus', () => { personalWindowVisible = true })
-  updatePersonalPhone = mountPersonalPhone($('phone'), personal, () => !!page && personalHostVisible && exiting === 'none' && wear.inUse && !quit)
+  startPhonePage({
+    root: $('phone'), settingsReady: Promise.resolve(), onConnect: () => {}, onDisplayChange: () => {},
+    hybrid(connection, history) {
+      updatePersonalPhone = mountPersonalPhone(connection, personal,
+        () => !!page && personalHostVisible && exiting === 'none' && wear.inUse && !quit, history)
+    },
+  })
   void startGlasses()
   setInterval(() => {
     if (personal.state.review && personal.state.review.expiresAt <= personal.serverNow()) personal.invalidate()
@@ -1016,7 +1028,10 @@ if (import.meta.env.MODE === 'personal-direct') {
 } else {
   document.addEventListener('visibilitychange', () => { if (document.hidden) void interruptVoice() })
   window.addEventListener('pagehide', () => void interruptVoice())
-  startPhonePage({ root: $('phone'), settingsReady, onConnect: () => void poll(true) })
+  startPhonePage({
+    root: $('phone'), settingsReady, onConnect: () => void poll(true),
+    onDisplayChange: () => { positionsOpen = false; detailOpen = false; void draw() },
+  })
   void startGlasses()
   void poll()
   setInterval(() => void poll(), POLL_MS)

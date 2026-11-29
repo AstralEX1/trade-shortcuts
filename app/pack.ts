@@ -42,7 +42,7 @@ try {
     manifest.description = personal
       ? 'A private pilot for one BTCUSDT reduce-only Testnet close. Keys stay in the phone WebView. Confirmation uses G2 or R1.'
       : hybrid
-        ? 'Connect a Personal Bybit Testnet key or Try Demo for a read-only shared Testnet snapshot. Capabilities stay in memory; trading remains gated.'
+        ? 'Connect a Personal Bybit Testnet key or try the shared Testnet account. Review a capped BTCUSDT close on G2 and see the verified result in History. Personal signing stays on the phone.'
         : 'Checks a single signed Bybit Testnet read from an installed Even Hub WebView.'
     network.desc = personal || hybrid ? 'Sends bounded requests to the Trade Shortcuts Testnet relay.' : 'Reads key information from Bybit Testnet.'
     manifest.permissions = [network]
@@ -50,7 +50,7 @@ try {
   writeFileSync(manifestPath, JSON.stringify(manifest))
   execFileSync('npm', ['run', 'build', '--', '--mode', mode, '--outDir', dist], {
     stdio: 'inherit',
-    env: { ...process.env, VITE_TRADE_SHORTCUTS_BACKEND_ORIGIN: origin, VITE_DEMO_TOKEN: '' },
+    env: { ...process.env, VITE_TRADE_SHORTCUTS_BACKEND_ORIGIN: origin, VITE_APP_TOKEN: '' },
   })
   execFileSync('evenhub', ['pack', manifestPath, dist, '--sdk-ver', manifest.min_sdk_version, '-o', output], { stdio: 'inherit' })
 } finally {

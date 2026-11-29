@@ -3,6 +3,7 @@ import type { AlertDetails, AlertRecord, Candle, Execution, ExecutionStatus, Ord
 import type { catalog, ShortcutRule, Template } from '../../server/src/registry.ts'
 import type { EditableShortcut, Validation } from '../../server/src/validate.ts'
 import type { Command } from '../../server/src/session.ts'
+import { OWNER_API_PREFIX } from '../../shared/personal-wire.ts'
 import { createStorage } from './storage.ts'
 import { serverAddress } from './server-address.ts'
 import { tipsShown } from './view.ts'
@@ -13,31 +14,58 @@ const TIMEOUT_MS = 4000
 const VOICE_TIMEOUT_MS = 20_000 // upload plus transcription
 // Dev server only: in a build DEV is false and the bundler drops the token.
 const devToken: string = import.meta.env.DEV ? import.meta.env.VITE_APP_TOKEN ?? '' : ''
-// The public demo server's token, set only for the hosted phone page; a token typed in Settings wins.
-const demoToken: string = import.meta.env.VITE_DEMO_TOKEN ?? ''
-
 const store = createStorage(['gt.server', 'gt.token', 'gt.hints', 'gt.launches', 'gt.voice', 'gt.hiddenTemplates', 'gt.quiet'], (() => { try { return localStorage } catch { return null } })())
+type OwnerSession = { server: string; token: string }
+let ownerSession: OwnerSession | null = null
+let sessionVersion = 0
+const sessionListeners = new Set<() => void>()
+const sessionChanged = () => {
+  sessionVersion++
+  for (const listener of sessionListeners) listener()
+}
+/** The Hybrid owner bearer stays in memory; it is never stored with the legacy server settings. */
+export function setOwnerSession(server: string, token: string) {
+  if (!token) return clearOwnerSession()
+  ownerSession = { server: serverAddress(server), token }
+  sessionChanged()
+}
+export function clearOwnerSession() {
+  if (!ownerSession) return
+  ownerSession = null
+  sessionChanged()
+}
+export const hasOwnerSession = () => ownerSession !== null
+export const sessionEpoch = () => sessionVersion
+export function onSessionChange(listener: () => void) {
+  sessionListeners.add(listener)
+  return () => sessionListeners.delete(listener)
+}
 /** Call once the Even bridge is up: the settings live in its storage, not in the WebView's. */
 export const loadSettings = store.load
 
 export function getSettings() {
-  if (import.meta.env.MODE === 'paper') return { server: '', token: '' } // the local proxy connects to the isolated paper account
+  if (import.meta.env.TRADE_SHORTCUTS_SANDBOX || import.meta.env.MODE === 'paper') return { server: '', token: '' }
   const server = store.get('gt.server') || DEFAULT_SERVER
-  const token = store.get('gt.token') || (!server ? devToken : '') || (server === DEFAULT_SERVER ? demoToken : '')
+  const token = store.get('gt.token') || (!server ? devToken : '')
   return { server, token }
 }
 
 export function saveSettings(server: string, token: string) {
   store.set('gt.server', serverAddress(server))
   store.set('gt.token', token)
+  sessionChanged()
 }
 
 const launches = () => Number(store.get('gt.launches')) || 0
 /** Optional gesture tips on the lens: the phone switch, or on for the first launches. */
 export const hintsOn = () => tipsShown(store.get('gt.hints'), launches())
 export const setHints = (on: boolean) => store.set('gt.hints', on ? 'on' : 'off')
-export const quietModeOn = () => store.get('gt.quiet') === 'on'
-export const setQuietMode = (on: boolean) => store.set('gt.quiet', on ? 'on' : 'off')
+export const positionsAlwaysOn = () => {
+  const quiet = store.get('gt.quiet')
+  if (quiet) return quiet === 'off'
+  return import.meta.env.TRADE_SHORTCUTS_SANDBOX === true
+}
+export const setPositionsAlwaysOn = (on: boolean) => store.set('gt.quiet', on ? 'off' : 'on')
 /** The mic opens for 10 s when an alert arrives, so a spoken yes or no answers it. On unless switched off on the phone. */
 export const voiceAnswersOn = () => store.get('gt.voice') !== 'off'
 export const setVoiceAnswers = (on: boolean) => store.set('gt.voice', on ? 'on' : 'off')
@@ -56,15 +84,21 @@ export const countLaunch = () => store.set('gt.launches', String(launches() + 1)
 export type ApiError = Error & { status?: number; body?: { error?: string; issues?: Validation['issues'] } }
 
 async function request<T>(method: string, path: string, body?: unknown, timeoutMs = TIMEOUT_MS): Promise<T> {
+  const owner = ownerSession
+  if (import.meta.env.MODE === 'personal' && !owner) throw Object.assign(new Error('Connect a Testnet account first'), { status: 401 })
   const { server, token } = getSettings()
+  const origin = owner?.server ?? serverAddress(server)
+  const target = owner ? OWNER_API_PREFIX + path.slice('/api'.length) : path
   const raw = body instanceof Uint8Array
-  const res = await fetch(serverAddress(server) + path, {
+  const res = await fetch(origin + target, {
     method,
-    headers: { Authorization: `Bearer ${token}`, 'Content-Type': raw ? 'application/octet-stream' : 'application/json' },
+    headers: { ...((owner?.token ?? token) ? { Authorization: `Bearer ${owner?.token ?? token}` } : {}), 'Content-Type': raw ? 'application/octet-stream' : 'application/json' },
     body: body === undefined ? undefined : raw ? (body as BodyInit) : JSON.stringify(body),
+    ...(owner && { credentials: 'omit', cache: 'no-store', redirect: 'error' } as const),
     signal: AbortSignal.timeout(timeoutMs),
   })
   const json = await res.json().catch(() => ({}))
+  if (owner && ownerSession !== owner) throw Object.assign(new Error('Testnet session changed'), { status: 401 })
   if (!res.ok) throw Object.assign(new Error(json.error ?? `HTTP ${res.status}`), { status: res.status, body: json })
   return json as T
 }
@@ -75,12 +109,10 @@ const glassesClient = Array.from(crypto.getRandomValues(new Uint8Array(16)), b =
 const glassesTestPath = `/api/glasses-test/${glassesClient}`
 type Reply = { ok: boolean; message: string }
 
-// ── lens ──────────────────────────────────────────────────
 export const getState = (lensOpen = false) => request<ServerState>('GET', lensOpen ? `/api/state?client=lens&device=${glassesClient}` : '/api/state')
 export const startGlassesTest = () => request<{ id: string; remainingMs: number }>('POST', glassesTestPath, {})
 export const getGlassesTest = (testId: string) => request<{ acknowledged: boolean }>('GET', `${glassesTestPath}/${id(testId)}`)
 export const acknowledgeGlassesTest = (testId: string) => request<{ acknowledged: boolean }>('POST', `${glassesTestPath}/${id(testId)}`, {})
-/** The only call that trades. A resend with the same key gets the same execution back, never a second order. */
 export const confirm = (proposalId: string, idempotencyKey: string) =>
   request<Reply & { executionId?: string; status?: ExecutionStatus }>('POST', `/api/proposals/${id(proposalId)}/confirm`, { idempotencyKey })
 export const dismiss = (proposalId: string, by: 'glasses' | 'app' = 'glasses') => request<Reply>('POST', `/api/proposals/${id(proposalId)}/dismiss`, { by })
@@ -93,11 +125,11 @@ export const getChart = (symbol: string) => request<Candle[]>('GET', `/api/chart
 export const getExecution = (executionId: string) => request<Execution>('GET', `/api/executions/${id(executionId)}`)
 export const getProposalExecution = (proposalId: string) => request<Execution>('GET', `/api/proposals/${id(proposalId)}/execution`)
 /** Glasses menu: raise the seeded "protect all" (`stop`), "lock profits" (`lock`) or "close all" (`close`) shortcut; `position` keeps one. */
-export const command = (kind: Command, position?: { symbol: string; positionIdx: number }) => request<Reply>('POST', '/api/command', { command: kind, position })
+export const command = (kind: Command, position?: { symbol: string; positionIdx: number }, source?: 'voice') =>
+  request<Reply>('POST', '/api/command', { command: kind, position, source })
 /** Transcript plus the two readings the server made. `answer` is yes or no. `close` is a whole-phrase close from Speak. */
 export const voice = (pcm: Uint8Array) => request<{ heard: string; answer: 'yes' | 'no' | null; close: { all: boolean; coin?: string } | null }>('POST', '/api/voice', pcm, VOICE_TIMEOUT_MS)
 
-// ── phone: shortcuts, editor, history, settings ───────────
 export type Catalog = ReturnType<typeof catalog>
 /** A Shortcuts tile: the rule plus its derived title and When/Do summaries (home shows logo + title). */
 export type Tile = ShortcutRule & { title: string; summary: string; doSummary: string }
@@ -134,6 +166,7 @@ export const getHistory = (before?: Pick<AlertRecord, 'createdAt' | 'id'>) =>
   request<AlertRecord[]>('GET', before ? `/api/history?before=${before.createdAt}&beforeId=${id(before.id)}` : '/api/history')
 export const getAlertDetails = (alertId: string) => request<AlertDetails>('GET', `/api/history/${id(alertId)}`)
 /** New alerts for the in-app banner; polling it also tells the server the app is open. */
-export const getNotifications = (after: number) => request<AlertRecord[]>('GET', `/api/notifications?after=${after}`)
+export const getNotifications = (after?: Pick<AlertRecord, 'id' | 'createdAt'>) =>
+  request<AlertRecord[]>('GET', after ? `/api/notifications?after=${after.createdAt}&afterId=${id(after.id)}` : '/api/notifications')
 export const getAccountSettings = () => request<SettingsPage>('GET', '/api/settings')
 export const putAccountSettings = (s: Settings) => request<Settings>('PUT', '/api/settings', s)

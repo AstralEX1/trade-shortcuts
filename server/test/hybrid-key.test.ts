@@ -4,6 +4,7 @@ import { test } from 'node:test'
 import { verifyPersonalKey } from '../src/personal-state.ts'
 import { createDemoSnapshot } from '../src/demo-snapshot.ts'
 import type { PersonalRequest } from '../src/personal-bybit.ts'
+import { PERSONAL_FRESH_MS } from '../../shared/personal-wire.ts'
 
 const apiKey = 'synthetic-demo-key'
 const secret = 'synthetic-demo-secret'
@@ -110,4 +111,52 @@ test('Demo snapshot also accepts a read-only Position-only HMAC key', async () =
   assert.equal(snapshot.account, 'Shared Testnet account')
   assert.equal(snapshot.position?.qty, '0.004')
   assert.deepEqual(paths.sort(), ['/v5/account/info', '/v5/market/instruments-info', '/v5/position/list', '/v5/user/query-api'])
+})
+
+test('Demo snapshots preserve the read start and reject a slow cycle', async () => {
+  let now = 1_800_000_000_000
+  let advanced = false
+  const transmit = async (request: PersonalRequest) => {
+    const path = request.url.pathname
+    if (path !== '/v5/user/query-api' && !advanced) {
+      now += PERSONAL_FRESH_MS - 1
+      advanced = true
+    }
+    const body = path === '/v5/user/query-api' ? validKeyInfo()
+      : path === '/v5/account/info' ? account
+      : path === '/v5/position/list' ? { category: 'linear', list: [position], nextPageCursor: '' }
+      : { category: 'linear', list: [instrument], nextPageCursor: '' }
+    return Response.json(result(body))
+  }
+  const snapshot = await createDemoSnapshot(apiKey, secret, { transmit, now: () => now })()
+  assert.equal(snapshot.observedAt, 1_800_000_000_000)
+
+  let staleNow = 1_800_000_000_000
+  const slow = createDemoSnapshot(apiKey, secret, {
+    transmit: async request => {
+      if (request.url.pathname !== '/v5/user/query-api') staleNow += PERSONAL_FRESH_MS
+      return Response.json(result(request.url.pathname === '/v5/user/query-api' ? validKeyInfo()
+        : request.url.pathname === '/v5/account/info' ? account
+        : request.url.pathname === '/v5/position/list' ? { category: 'linear', list: [position], nextPageCursor: '' }
+        : { category: 'linear', list: [instrument], nextPageCursor: '' }))
+    },
+    now: () => staleNow,
+  })
+  await assert.rejects(slow(), /snapshot is stale/)
+})
+
+test('Demo signer pins the operator account UID across reads', async () => {
+  let currentUid = uid
+  const transmit = async (request: PersonalRequest) => {
+    const path = request.url.pathname
+    const body = path === '/v5/user/query-api' ? validKeyInfo({ userID: currentUid })
+      : path === '/v5/account/info' ? account
+      : path === '/v5/position/list' ? { category: 'linear', list: [position], nextPageCursor: '' }
+      : { category: 'linear', list: [instrument], nextPageCursor: '' }
+    return Response.json(result(body))
+  }
+  const snapshot = createDemoSnapshot(apiKey, secret, { transmit, now: () => 1_800_000_000_000 })
+  await snapshot()
+  currentUid = 54321
+  await assert.rejects(snapshot(), /Testnet HMAC key/)
 })
