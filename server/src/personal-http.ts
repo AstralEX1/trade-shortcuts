@@ -50,6 +50,7 @@ export function createPersonalServer(o: {
   store: ReturnType<typeof createStore>; uid?: string; clock?: () => number
   demoSnapshot?: () => Promise<PersonalSnapshot>
   demoSigner?: DemoSigner
+  demoWritesEnabled?: () => boolean
   market?: HybridMarket
   demoReader?: HybridPrivateReads
   ownerStore?: (owner: string) => ReturnType<typeof createStore>
@@ -60,6 +61,8 @@ export function createPersonalServer(o: {
   if (uid !== undefined && !/^[1-9][0-9]{3,19}$/.test(uid)) throw new Error('Set the pilot Testnet UID')
   const journal = store.openPersonalJournal(uid)
   const exchange = createPersonalBybit(o.transmit)
+  const demoWritesEnabled = o.demoWritesEnabled ?? (() => true)
+  const demoPaused = () => new HttpError(409, 'Shared Testnet trading is paused')
   const reads = createHybridReads(clock)
   const loadInstrument = () => exchange({ kind: 'instruments' })
   const market = o.market && reads.market(o.market)
@@ -395,13 +398,19 @@ export function createPersonalServer(o: {
   async function demoConfirm(signer: DemoSigner, p: Proposal, accountId: string, active: () => boolean) {
     const existing = store.executionByProposal(p.id)
     if (existing) return { receipt: receipt(p, existing) }
+    if (!demoWritesEnabled()) {
+      closeProposal(store, p, 'SUPERSEDED', 'Shared Testnet trading is paused')
+      reviews.delete(p.id)
+      throw demoPaused()
+    }
+    const canSend = () => active() && demoWritesEnabled()
     const e = reserve(p, 'demo')
     const card = reviews.get(p.id)!
     const before = clock()
     const verified = await signer.read().catch(() => null)
     const pending = store.execution(e.id)
     if (!pending || pending.status !== 'VALIDATING') return { receipt: receipt(p, pending) }
-    if (!active() || !verified?.writable || verified.accountId !== accountId ||
+    if (!canSend() || !verified?.writable || verified.accountId !== accountId ||
       verified.snapshot.observedAt < before || !samePersonalPosition(card.snapshot, verified.snapshot)) {
       return { receipt: receipt(p, save(e, { status: 'REJECTED', message: 'Could not verify the reviewed Testnet position' })) }
     }
@@ -412,7 +421,7 @@ export function createPersonalServer(o: {
       return save(e, { status: 'SUBMITTING' })
     })
     if (sending.status !== 'SUBMITTING') return { receipt: receipt(p, sending) }
-    return dispatch(p, sending, () => signer.close(card, deadline, active))
+    return dispatch(p, sending, () => signer.close(card, deadline, canSend))
   }
 
   async function recoverAbandonedDemo(signer: DemoSigner, accountId: string) {
@@ -551,7 +560,7 @@ export function createPersonalServer(o: {
         if (clock() - verified.snapshot.observedAt >= PERSONAL_FRESH_MS) throw changed()
         if (!keyDigest && !journal.bind(owner, session.generation, verified.accountId, 'demo', 'demo')) throw changed()
         if (keyDigest && session.accountId !== verified.accountId) throw new HttpError(409, 'Reconnect to the shared Testnet account')
-        return { connection: { ...verified.snapshot, ...(signer && { canTrade: verified.writable }) } }
+        return { connection: { ...verified.snapshot, ...(signer && { canTrade: verified.writable && demoWritesEnabled() }) } }
       }
       if (!signer || !keyDigest || !session.accountId) throw missing()
       const accountId = session.accountId
@@ -560,8 +569,10 @@ export function createPersonalServer(o: {
         fields(body)
         await recoverAbandonedDemo(signer, accountId)
         if (!active()) throw missing()
+        if (!demoWritesEnabled()) throw demoPaused()
         const verified = await signer.read()
         if (!active() || verified.accountId !== accountId) throw missing()
+        if (!demoWritesEnabled()) throw demoPaused()
         if (!verified.writable) throw new HttpError(409, 'The shared Testnet account is read-only')
         if (clock() - verified.snapshot.observedAt >= PERSONAL_FRESH_MS) throw changed()
         return { review: makeReview(owner, accountId, { ...verified.snapshot, canTrade: true }) }
