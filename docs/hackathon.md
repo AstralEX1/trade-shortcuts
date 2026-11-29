@@ -9,7 +9,7 @@ Trade Shortcuts lets derivatives traders define conditional rules on a phone and
 - [Official Even Hub Simulator (no glasses required)](judge-testing.md#try-in-even-hub-simulator)
 - [Browser demo](https://tradeshortcuts.xyz/sandbox/#liquidation)
 - [Pitch](https://x.com/AstralEX163/status/2126603447172841705) and [paper demo clip](https://github.com/AstralEX1/trade-shortcuts/blob/43f385f549d7c32e133f1b363bc7e22db40c5472/assets/demo.mp4) (maintainer must verify the submitted video is at most three minutes)
-- Optional EHPK: build from the reviewed source with the actual hosted HTTPS origin; verify the published Beta package ID, version and tester membership separately.
+- Optional EHPK: `npm run pack -- --hybrid` builds from the reviewed source with the hosted HTTPS origin; verify the published Beta package ID, version and tester membership separately.
 
 ## Submission verification
 

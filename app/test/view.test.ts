@@ -613,7 +613,7 @@ test('voice confirmation never bypasses exposure review, picks, stale data or no
 
 test('Shared Testnet opens all real position rows without arming a trade', () => {
   const demoState = st({ positions: [pos(), pos({ symbol: 'ETHUSDT' }), pos({ symbol: 'SOLUSDT' })], card: card() })
-  const sc = personalScreen({ mode: 'demo', demoState, demoWritable: true, review: null, cursor: undefined, status: '' })
+  const sc = personalScreen({ mode: 'demo', demoState, review: null, cursor: undefined, status: '' })
   assert.equal(sc.layout, 'main')
   assert.equal(sc.text.top, '')
   assert.deepEqual(rows(sc).map(r => r[0]).sort(), ['BTC long', 'ETH long', 'SOL long'])

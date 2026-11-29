@@ -262,7 +262,7 @@ const current = () => {
   if (personal && !fullPersonal()) {
     const { review, snapshot, history, busy, message, lastProposalId, monitoringPaused, resultReview } = personal.state
     const receipt = history.find(row => row.proposalId === lastProposalId)
-    return personalScreen({ review, cursor, mode: personal.state.mode, demoWritable: snapshot?.canTrade,
+    return personalScreen({ review, cursor, mode: personal.state.mode,
       demoState: personal.state.mode === 'demo' && snapshot && !monitoringPaused && Date.now() - demoReadAt < 6000 ? state : null,
       focus: focusIndex(), detail: detailOpen, now: Date.now(),
       result: resultReview ? { review: resultReview, receipt, busy, status: message } : undefined,

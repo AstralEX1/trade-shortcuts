@@ -8,7 +8,7 @@ Trading alerts and order confirmations for [Even Realities G2](https://www.evenr
 
 | Testing option | What you can test | Get started |
 | --- | --- | --- |
-| **Even Realities G2** | Trading alerts and order confirmations on physical glasses via Bybit Testnet. | [G2 walkthrough](docs/judge-testing.md#try-on-your-g2) |
+| **Even Realities G2** | Review Testnet trades on physical glasses with Personal or the shared Demo account. | [G2 walkthrough](docs/judge-testing.md#try-on-your-g2) |
 | **Even Hub Simulator** | The glasses and phone experience on your computer, with a personal or shared Bybit Testnet account. | [Simulator setup](docs/judge-testing.md#try-in-even-hub-simulator) |
 | **Browser demo** | An interactive liquidation alert and trade confirmation on a simulated lens. | [Open demo](https://tradeshortcuts.xyz/sandbox/#liquidation) |
 | **Phone app** | Shortcut creation, rule editing and execution history in paper mode. | [Open phone app](https://tradeshortcuts.xyz/phone/) |
@@ -42,7 +42,7 @@ The Hybrid Testnet architecture keeps the Personal API secret on the phone. Clou
 | --- | --- |
 | Browser / local paper demo | Full paper walkthrough; no exchange writes |
 | Personal Testnet | Original 13 conditions, 10 actions and 12 templates; USDT linear derivatives, UTA 2.0 cross/isolated; local signing |
-| Try Demo | Shared operator-prepared Testnet position, separate guest history |
+| Try Demo | Shared Testnet positions, bounded BTCUSDT close, separate guest history |
 
 Personal uses the original rule engine, editor, proposal review and History. Demo remains a bounded shared-account close trial. Monitoring requires a foreground signer; voice confirmation is available in Hybrid when the relay has `OPENAI_API_KEY` configured and voice is not explicitly disabled; actual audio and installed-device behavior still require qualification. The hosted judge path uses the maintainer's HTTPS relay and Hybrid Beta package. Automated fixture tests do not qualify physical G2/R1, installed iOS/Android or authenticated live Testnet execution. Mainnet is disabled. [Hosted relay deployment](docs/deployment.md).
 
@@ -52,4 +52,4 @@ Even Hub SDK · TypeScript · Node.js · SQLite · Vite · React / Base UI.
 
 Built for the [Heads Up Hackathon](https://dorahacks.io/hackathon/even-realities/detail), Exchanges & Stocks track (Bybit). [Submission checklist](docs/hackathon.md). Demo video: [pitch](https://x.com/AstralEX163/status/2126603447172841705) / [paper demo clip](https://github.com/AstralEX1/trade-shortcuts/blob/43f385f549d7c32e133f1b363bc7e22db40c5472/assets/demo.mp4). The public Git history records no commits before November 23, 2026; third-party SDKs and libraries pre-existed the event. No funds are held by Trade Shortcuts.
 
-[MIT License](LICENSE) · [Privacy policy](https://tradeshortcuts.xyz/privacy.html)
+[Repository guide](docs/repository.md) · [MIT License](LICENSE) · [Privacy policy](https://tradeshortcuts.xyz/privacy.html)
