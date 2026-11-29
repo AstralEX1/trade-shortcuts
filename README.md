@@ -13,10 +13,6 @@ Trading alerts and order confirmations for [Even Realities G2](https://www.evenr
 | **Browser demo** | An interactive liquidation alert and trade confirmation on a simulated lens. | [Open demo](https://tradeshortcuts.xyz/sandbox/#liquidation) |
 | **Phone app** | Shortcut creation, rule editing and execution history in paper mode. | [Open phone app](https://tradeshortcuts.xyz/phone/) |
 
-For the browser demo, select **Liquidation alert → Play**, then **Down → Click** to confirm **Close 50%**.
-
-For G2 testing, use the current Hybrid Beta invitation and hosted server. Offline simulator and local QR options are covered in the [testing guide](docs/judge-testing.md).
-
 ## Product
 
 - Create rules from templates or combine conditions and actions.
