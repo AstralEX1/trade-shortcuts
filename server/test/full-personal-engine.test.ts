@@ -55,7 +55,7 @@ const conditionScenarios:Scenario[]=[
 test('full Personal HTTP engine executes the original action catalog through locally signed requests',async t=>{
  assert.deepEqual(scenarios.map(s=>s.action.type),[...ACTION_TYPES])
  assert.deepEqual(conditionScenarios.map(s=>s.condition.type),[...CONDITION_TYPES])
- for(const scenario of [...scenarios,...conditionScenarios.map(s=>({...s,label:'IF '+s.condition.type}))]) await t.test(scenario.label??scenario.action.type,async t=>{
+ for(const scenario of [...scenarios,...conditionScenarios.map(s=>({...s,label:'IF '+s.condition.type})),{...scenarios[0],label:'manual close without local grant'}]) await t.test(scenario.label??scenario.action.type,async t=>{
   let now=1_800_000_000_000
   const clock=()=>now
   const exchange=new FakeExchange()
@@ -126,6 +126,21 @@ test('full Personal HTTP engine executes the original action catalog through loc
    assert.ok(!text.includes(SECRET))
    assert.ok(r.ok,text)
    return JSON.parse(text) as T
+  }
+  if(scenario.label==='manual close without local grant'){
+    const state=await owner<ServerState>('/state?client=lens')
+    assert.ok(state.positions.length)
+    const manual=await owner<{ok:boolean;message:string}>('/command',{command:'close',position:{symbol:SYMBOL,positionIdx:0}})
+    assert.equal(manual.ok,true,manual.message)
+    const card=(await owner<ServerState>('/state?client=lens')).card!
+    assert.ok(card)
+    // The command only raises a proposal. A raw owner API confirmation without a local grant may never write.
+    assert.equal(writes.length,0)
+    const done=await owner<{ok:boolean;message:string}>('/proposals/'+card.id+'/confirm',{idempotencyKey:'unauthorized'})
+    assert.equal(done.ok,false,done.message)
+    assert.equal(writes.length,0)
+    await client.disconnect()
+    return
   }
   const templates=await owner<unknown[]>('/templates')
   assert.equal(templates.length,TEMPLATES.length)
