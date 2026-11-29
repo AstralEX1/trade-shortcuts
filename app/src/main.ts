@@ -223,18 +223,22 @@ let updatePersonalPhone = () => {}
 const personal = personalMode ? createPersonalClient({
   request: personalRequest(api.DEFAULT_SERVER),
   foreground: () => personalHostVisible && exiting === 'none' && personalWindowVisible && !document.hidden && !quit,
-  sessionChanged: session => session ? api.setOwnerSession(api.DEFAULT_SERVER, session.token) : api.clearOwnerSession(),
+  sessionChanged: session => {
+    state=null;outcome=null;execId='';review='';pick=undefined;hide='';cursor={key:'',at:0};detailOpen=false;positionsOpen=false
+    if(session) api.setOwnerSession(api.DEFAULT_SERVER,session.token); else api.clearOwnerSession()
+  },
   changed: () => { updatePersonalPhone(); void draw() },
 }) : null
+const fullPersonal = () => personal?.state.snapshot?.fullEngine === true
 const current = () => {
-  if (personal) {
+  if (personal && !fullPersonal()) {
     const { review, snapshot, history, busy, message, lastProposalId, monitoringPaused } = personal.state
     const receipt = history.find(row => row.proposalId === lastProposalId)
     return personalScreen({ review, cursor, mode: personal.state.mode, demoWritable: snapshot?.canTrade,
       status: busy ? 'Checking Testnet…' : receipt ? personalStatus(receipt) : monitoringPaused ? 'Private monitoring paused' : message })
   }
   return screen(state, {
-    offline, voice: voiceText(), pausedMin: pausedMin(), focus: focusIndex(), detail: detailOpen, needToken, hints: api.hintsOn(), now: Date.now(),
+    offline, voice: fullPersonal() ? '' : voiceText(), pausedMin: pausedMin(), focus: focusIndex(), detail: detailOpen, needToken, hints: api.hintsOn(), now: Date.now(),
     outcome: outcome ?? undefined, review, pick, hide, cursor,
     quiet: !api.positionsAlwaysOn(), positionsOpen,
   })
@@ -435,12 +439,15 @@ let trackingExecution = false
 /** `force`: the phone page asked, so the glasses being off does not matter. */
 async function poll(force = false) {
   await settingsReady
-  if (polling || quit || (!force && !wear.inUse)) return // off or in the case: nobody sees the lens
+  if (polling || quit || (personal && (!fullPersonal() || !personalHostVisible || !personalWindowVisible || document.hidden)) || (!force && !wear.inUse)) return // off or in the case: nobody sees the lens
   if (cursor.at && Date.now() - lastSwipe > CURSOR_IDLE_MS) cursor = { key: '', at: 0 }
   polling = true
   const was = current().card // the alert on the lens before this state
   try {
-    state = await api.getState(Boolean(bridge && page && page !== '-' && wear.inUse))
+    const epoch = api.sessionEpoch()
+    const next = await api.getState(Boolean(bridge && page && page !== '-' && wear.inUse))
+    if (epoch !== api.sessionEpoch()) return
+    state = next
     offline = false
     needToken = false
   } catch (e) {
@@ -473,6 +480,7 @@ async function poll(force = false) {
   // Its position closed: Detail goes back to Main, never on to the next coin.
   if (detailOpen && state && !state.positions.some(p => posKey(p) === focusKey)) detailOpen = false
   const n = state?.positions.length ?? 0
+  if (fullPersonal()) { await draw(); return }
   $('source').textContent = needToken || offline ? 'Not connected'
     : [state?.source, `${n} position${n === 1 ? '' : 's'}`, noVoice() ? 'Voice off' : ''].filter(Boolean).join(' · ')
   $('server-state').textContent = needToken ? 'Needs token' : offline ? 'Offline' : 'Connected'
@@ -690,6 +698,33 @@ async function onPersonalEvent(event: HubEvent) {
   if (!personalHostVisible || exiting !== 'none' || !personalWindowVisible || document.hidden || quit || !wear.inUse) return
   const sc = current()
   if (!page || page !== pageKey(sc) || drawing || personal.state.busy || Date.now() - pageSince < CARD_SETTLE_MS) return
+  if (fullPersonal()) {
+    const swipe = is(OsEventTypeList.SCROLL_TOP_EVENT) ? -1 : is(OsEventTypeList.SCROLL_BOTTOM_EVENT) ? 1 : 0
+    if (sc.layout === 'main' || sc.layout === 'quiet') {
+      if (swipe && sc.layout === 'main') return moveFocus(swipe as 1 | -1)
+      if (is(OsEventTypeList.CLICK_EVENT)) {
+        if (sc.layout === 'quiet') { positionsOpen = true; return draw() }
+        const p = state && rankPositions(state.positions)[focusIndex()]
+        if (p) { focusKey = posKey(p); detailOpen = true; return draw() }
+      }
+      if (!is(OsEventTypeList.DOUBLE_CLICK_EVENT)) return
+      if (sc.layout === 'main' && !api.positionsAlwaysOn()) { positionsOpen = false; return draw() }
+    } else if (sc.layout === 'detail') {
+      if (swipe) return moveFocus(swipe as 1 | -1)
+      if (is(OsEventTypeList.DOUBLE_CLICK_EVENT)) { detailOpen = false; return draw() }
+      return
+    } else {
+      if (swipe && sc.choices.length > 1 && Date.now()-lastSwipe >= SWIPE_GATE_MS) {
+        lastSwipe=Date.now();cursor={key:sc.key,at:Math.max(0,Math.min(sc.choices.length-1,sc.at+swipe))};return draw()
+      }
+      if (is(OsEventTypeList.DOUBLE_CLICK_EVENT)) {
+        if (sc.layout==='review' && sc.card) { review='';pick=undefined;cursor={key:'',at:0};return draw() }
+        return act(sc,0)
+      }
+      if (is(OsEventTypeList.CLICK_EVENT) && Object.entries(boxText(sc)).every(([key,value])=>shown[key]===value)) return act(sc,sc.at)
+      return
+    }
+  }
   const card = personal.state.review
   if (is(OsEventTypeList.DOUBLE_CLICK_EVENT)) {
     if (card) return personal.choose(card, 'dismiss')
@@ -907,7 +942,7 @@ async function confirmCard(card: Proposal, voiceAttempt?: number) {
   }
   try {
     // One key per card: a second tap after a lost reply gets the same execution back, never a second order.
-    const r = await api.confirm(card.id, `lens:${card.id}`)
+    const r = personal && fullPersonal() ? await personal.confirmEngine(card, () => api.confirm(card.id, `lens:${card.id}`)) : await api.confirm(card.id, `lens:${card.id}`)
     if (outcome !== o) return
     if (r.executionId) execId = r.executionId
     else o.message = r.message // "Expired, nothing sent", "Replaced by a newer proposal, nothing sent"
@@ -1019,10 +1054,12 @@ if (import.meta.env.MODE === 'personal-direct') {
   })
   void startGlasses()
   setInterval(() => {
+    if (fullPersonal()) { if (personalHostVisible && personalWindowVisible && !document.hidden && !quit) void poll(); return }
     if (personal.state.review && personal.state.review.expiresAt <= personal.serverNow()) personal.invalidate()
     if (personalHostVisible && !document.hidden && !quit) void draw()
   }, POLL_MS)
   setInterval(() => void personal.pollAccount(), 2000)
+  setInterval(() => void personal.serviceEngine(), 300)
   setInterval(() => {
     if (personal.state.history.some(row => !row.terminal)) void personal.checkHistory()
   }, 5000)

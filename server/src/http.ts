@@ -168,7 +168,8 @@ export function createApiHandler(d: ApiDependencies, scope?: { active(): boolean
         if (proposal[2] === 'dismiss') return send(res, 200, session.dismiss(proposal[1], b.by === 'app' ? 'app' : 'glasses'))
         if (typeof b.idempotencyKey !== 'string' || !b.idempotencyKey || b.idempotencyKey.length > 100) throw new HttpError(400, 'Expected {idempotencyKey}')
         const record = scope?.confirm && store.proposal(proposal[1])
-        const run = () => session.confirm(proposal[1], b.idempotencyKey)
+        const idempotencyKey = b.idempotencyKey
+        const run = () => session.confirm(proposal[1], idempotencyKey)
         const r = await (record && scope?.confirm ? scope.confirm(record, run) : run())
         return send(res, 200, { ok: r.ok, message: r.message, executionId: r.execution?.id, status: r.execution?.status })
       }

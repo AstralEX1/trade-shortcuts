@@ -660,8 +660,8 @@ export function createSession(ex: Exchange, store: Store, clock: () => number = 
     },
 
     pickers: () => ({
-      positions: monitorOnly && !privateComplete ? [] : positions.map(p => ({ ...p, epoch: epochOf(p) })),
-      orders: (monitorOnly && !privateComplete ? [] : orders).filter(o => !isTpsl(o) && o.leavesQty > 0),
+      positions: (monitorOnly || requireFresh) && !privateComplete ? [] : positions.map(p => ({ ...p, epoch: epochOf(p) })),
+      orders: ((monitorOnly || requireFresh) && !privateComplete ? [] : orders).filter(o => !isTpsl(o) && o.leavesQty > 0),
     }),
 
     async chart(symbol) {
