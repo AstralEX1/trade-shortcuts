@@ -333,7 +333,7 @@ export function createSession(ex: Exchange, store: Store, clock: () => number = 
     async revalidate(p) {
       if (p.terms.type === 'notify') return { ok: false, message: 'Nothing to send' }
       // fresh reads, not the last poll (§9 step 2): the price too, so a level or a distance is checked as it is at the tap
-      const [ps, os, bal, tk] = await Promise.all([ex.positions(), ex.openOrders(), ex.balance(), ex.ticker(p.terms.symbol)])
+      const [ps, os, bal, tk] = await Promise.all([ex.positions(), ex.openOrders(), requireFresh ? ex.balance().catch(() => null) : ex.balance(), ex.ticker(p.terms.symbol)])
       const c = await check(p, { positions: ps, orders: os, balance: bal, tickers: { [p.terms.symbol]: tk } })
       if (!c.ok) return { ok: false, message: c.reason }
       const pass = { ok: true as const, openLeverage: opens(c.rule.action) && p.terms.type === 'order' ? p.terms.leverage : undefined }
@@ -535,6 +535,7 @@ export function createSession(ex: Exchange, store: Store, clock: () => number = 
 
   async function voice(text: string, at?: { symbol: string; positionIdx: number }, said?: string, manual = false): Promise<Reply> {
     const reply = (message: string) => { say(message, { first: true }); return { ok: false, message } }
+    if (requireFresh && (!privateComplete || clock() - updatedAt > STALE_MS)) return reply('Account data is stale')
     if (!normalizePhrase(text)) return reply('Heard nothing')
     const rule = matchShortcut(text, store.listShortcuts().filter(r => r.enabled))
     if (!rule) return reply(`No shortcut for "${text}"`)

@@ -1,6 +1,6 @@
 import { createApiHandler, HttpError } from './http.ts'
 import { createNotifier } from './notify.ts'
-import { STARTER_RULES, TEMPLATES, type Template } from './registry.ts'
+import { STARTER_RULES, TEMPLATES, VOICE_SEEDS, CLOSE_SEED, type Template } from './registry.ts'
 import { createSession } from './session.ts'
 import type { Store } from './store.ts'
 import { personalRuleSupported } from './personal-rules.ts'
@@ -23,6 +23,10 @@ export function ownerApi(
   store: Store, clock: () => number, active: () => boolean, market?: HybridMarket, reader?: HybridPrivateReads, personal = false, full?: { exchange: Exchange; broker: ReturnType<typeof createEngineBroker> },
 ) {
   if (!personal || full) store.seed(STARTER_RULES)
+  if (full) {
+    store.seed(VOICE_SEEDS, 'seeded:manual')
+    store.seed([CLOSE_SEED], 'seeded:close')
+  }
   const notifier = createNotifier({ store, clock })
   const session = createSession(full?.exchange ?? { ...offline, ...market, ...reader }, store, clock, notifier.route, !!reader && !full, !!full)
   const handle = createApiHandler({

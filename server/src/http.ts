@@ -120,7 +120,7 @@ export function createApiHandler(d: ApiDependencies, scope?: { active(): boolean
 
     try {
       active()
-      if (scope && (path === '/api/command' || path === '/api/voice')) throw new HttpError(404, 'Not found')
+      if (scope && !scope.fullEngine && (path === '/api/command' || path === '/api/voice')) throw new HttpError(404, 'Not found')
       const route = `${req.method} ${path}`
       const num = (name: string) => (url.searchParams.has(name) ? Number(url.searchParams.get(name)) : undefined)
 

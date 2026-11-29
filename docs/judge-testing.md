@@ -69,7 +69,7 @@ npm run hybrid:server
 npm run dev -- --mode personal --host 127.0.0.1
 ```
 
-Use the local phone page to connect a disposable Bybit Testnet key pair. The Personal secret stays in phone memory; a cold launch may require entering it again. Monitoring pauses without fresh signed account data. The current Hybrid rule/close path supports BTCUSDT, UTA 2.0 cross-margin, one-way positions, percentage reduce-only close on positions up to 0.01 BTC. Other paper-demo actions are not yet qualified in Hybrid. Never enter Mainnet credentials.
+Use the local phone page to connect a disposable Bybit Testnet key pair. The Personal secret stays in phone memory; a cold launch may require entering it again. Monitoring pauses without fresh signed account data. Personal exposes the full existing 13-condition, 10-action, 12-template engine for USDT linear derivatives in supported UTA 2.0 cross/isolated accounts. The fixture suite exercises each condition and action through the signed HTTP transport. Voice transcription remains disabled in Hybrid; use G2 gestures and the contextual menu. Actual exchange behavior and installed-device behavior still require independent qualification. The bounded BTCUSDT close limit applies to Try Demo, not Personal. Never enter Mainnet credentials.
 
 For an approved installed trial, the maintainer must first provide a reachable HTTPS relay and the exact private package:
 

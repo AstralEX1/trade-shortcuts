@@ -166,24 +166,34 @@ export function createBybit(o: {
     return out
   }
 
+  async function getMarginMode() {
+    if (!marginMode || now() - marginMode.at > MARGIN_MODE_TTL_MS) {
+      const info = await call<{ marginMode?: string }>('GET', '/v5/account/info', {})
+      marginMode = { value: info.marginMode ?? '', at: now() }
+    }
+    return marginMode.value
+  }
+
   return {
     async balance() {
-      const [a] = (await call<{ list: Row[] }>('GET', '/v5/account/wallet-balance', { accountType: 'UNIFIED' })).list
-      if (o.completePrivateReads && ![a?.totalEquity, a?.totalAvailableBalance].every(value =>
-        typeof value === 'string' && value.trim() !== '' && Number.isFinite(Number(value)))) {
-        throw new Error('Incomplete Bybit balance')
+      const [a] = (await call<{ list: (Row & { coin?: Row[] })[] }>('GET', '/v5/account/wallet-balance', { accountType: 'UNIFIED' })).list
+      const numeric = (value: unknown) => typeof value === 'string' && value.trim() !== '' && Number.isFinite(Number(value))
+      if (o.privateCall && await getMarginMode() === 'ISOLATED_MARGIN') {
+        const coin = a?.coin?.find(c => c.coin === 'USDT')
+        if (!coin || ![coin.equity, coin.walletBalance, coin.totalPositionIM, coin.totalOrderIM, coin.locked, coin.bonus].every(numeric) ||
+          [coin.totalPositionIM, coin.totalOrderIM, coin.locked, coin.bonus].some(v => Number(v) < 0)) {
+          throw new Error('Incomplete isolated USDT balance')
+        }
+        return { equity: Number(coin.equity), available: Math.max(0, Number(coin.walletBalance) - Number(coin.totalPositionIM) - Number(coin.totalOrderIM) - Number(coin.locked) - Number(coin.bonus)) }
       }
+      if (o.completePrivateReads && ![a?.totalEquity, a?.totalAvailableBalance].every(numeric)) throw new Error('Incomplete Bybit balance')
       return { equity: num(a?.totalEquity), available: num(a?.totalAvailableBalance) }
     },
 
     async positions(): Promise<Position[]> {
       const rows = await privateList('/v5/position/list', { settleCoin: 'USDT', limit: 200 })
       // Unified accounts set isolated margin account-wide; tradeMode stays 0 there.
-      if (!marginMode || now() - marginMode.at > MARGIN_MODE_TTL_MS) {
-        const info = await call<{ marginMode?: string }>('GET', '/v5/account/info', {})
-        marginMode = { value: info.marginMode ?? '', at: now() }
-      }
-      const accountIsolated = marginMode.value === 'ISOLATED_MARGIN'
+      const accountIsolated = await getMarginMode() === 'ISOLATED_MARGIN'
       return rows.filter(r => num(r.size) > 0).map(r => ({
         symbol: String(r.symbol),
         side: r.side as Side,

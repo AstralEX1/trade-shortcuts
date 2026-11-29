@@ -111,7 +111,7 @@ const pausedMin = () => Math.max(0, Math.ceil((pausedUntil - Date.now()) / 60_00
 /** The server has no speech key. The phone status line uses this. */
 const noVoice = () => state?.voice === false
 /** The mic may open: the server can transcribe, and voice answers are on. Speak uses the same switch. */
-const speakOn = () => !import.meta.env.TRADE_SHORTCUTS_SANDBOX && !noVoice() && api.voiceAnswersOn()
+const speakOn = () => !personalMode && !import.meta.env.TRADE_SHORTCUTS_SANDBOX && !noVoice() && api.voiceAnswersOn()
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms))
 const CALL_MS = 3000 // a BLE reply can get lost; without a cap one lost reply froze the lens for good
 /** A bridge call that does not answer in time counts as failed, so the next draw can try again. */
@@ -238,7 +238,7 @@ const current = () => {
       status: busy ? 'Checking Testnet…' : receipt ? personalStatus(receipt) : monitoringPaused ? 'Private monitoring paused' : message })
   }
   return screen(state, {
-    offline, voice: fullPersonal() ? '' : voiceText(), pausedMin: pausedMin(), focus: focusIndex(), detail: detailOpen, needToken, hints: api.hintsOn(), now: Date.now(),
+    offline, voice: voiceText(), pausedMin: pausedMin(), focus: focusIndex(), detail: detailOpen, needToken, hints: api.hintsOn(), now: Date.now(),
     outcome: outcome ?? undefined, review, pick, hide, cursor,
     quiet: !api.positionsAlwaysOn(), positionsOpen,
   })
@@ -263,7 +263,7 @@ function reportRenderedAlert(sc: Screen, want: Record<string, string>) {
 
 /** Tap then long press opens this menu (Even Hub docs, Contextual Menu). Labels stay under 16 characters, verbs first (Even Hub docs). */
 // Each close is a card to confirm, by tap or a spoken yes, like every other trade. Nothing here sends an order.
-const menu = (on: Layout) => personal ? undefined : new MenuContainerProperty({
+const menu = (on: Layout) => personal && !fullPersonal() ? undefined : new MenuContainerProperty({
   menuItems: [
     ...(on === 'detail' || on === 'main' ? [new MenuItemProperty({ itemID: MENU_CLOSE, itemName: 'Close position' })] : []),
     ...(speakOn() && (on === 'main' || on === 'detail') ? [new MenuItemProperty({ itemID: MENU_SPEAK, itemName: 'Speak' })] : []),
@@ -308,7 +308,7 @@ function layout(sc: Screen, text: Record<string, string>) {
       new ImageContainerProperty({ xPosition: PNL_AT.x, yPosition: PNL_AT.y, width: PNL_AT.w, height: PNL_AT.h, containerID: PNL.id, containerName: PNL.name }),
       ...CHART.map(c => new ImageContainerProperty({ xPosition: CHART_AT.x + c.dx, yPosition: CHART_AT.y, width: CHART_SLICE, height: CHART_AT.h, containerID: c.id, containerName: c.name })),
     ] }),
-    ...(!personal && { menuObject: menu(sc.layout) }),
+    ...((!personal || fullPersonal()) && { menuObject: menu(sc.layout) }),
   }
 }
 
@@ -679,7 +679,7 @@ async function onMenu(id?: number) {
 type HubEvent = Parameters<Parameters<EvenAppBridge['onEvenHubEvent']>[0]>[0]
 
 async function onPersonalEvent(event: HubEvent) {
-  if (!personal || event.audioEvent || event.menuItemClickEvent) return
+  if (!personal || event.audioEvent) return
   const types = [eventTypeOf(event.sysEvent), eventTypeOf(event.textEvent)]
   const is = (type: OsEventTypeList) => types.includes(type)
   const life = [...LIFECYCLE, OsEventTypeList.ABNORMAL_EXIT_EVENT].find(is)
@@ -698,6 +698,10 @@ async function onPersonalEvent(event: HubEvent) {
   if (!personalHostVisible || exiting !== 'none' || !personalWindowVisible || document.hidden || quit || !wear.inUse) return
   const sc = current()
   if (!page || page !== pageKey(sc) || drawing || personal.state.busy || Date.now() - pageSince < CARD_SETTLE_MS) return
+  if (event.menuItemClickEvent) {
+    if (fullPersonal()) return onMenu(event.menuItemClickEvent.itemID)
+    return
+  }
   if (fullPersonal()) {
     const swipe = is(OsEventTypeList.SCROLL_TOP_EVENT) ? -1 : is(OsEventTypeList.SCROLL_BOTTOM_EVENT) ? 1 : 0
     if (sc.layout === 'main' || sc.layout === 'quiet') {
@@ -712,6 +716,10 @@ async function onPersonalEvent(event: HubEvent) {
     } else if (sc.layout === 'detail') {
       if (swipe) return moveFocus(swipe as 1 | -1)
       if (is(OsEventTypeList.DOUBLE_CLICK_EVENT)) { detailOpen = false; return draw() }
+      if (is(OsEventTypeList.CLICK_EVENT)) {
+        const p = positionForClose()
+        if (p) return raiseCommand('close', p)
+      }
       return
     } else {
       if (swipe && sc.choices.length > 1 && Date.now()-lastSwipe >= SWIPE_GATE_MS) {
@@ -1058,7 +1066,7 @@ if (import.meta.env.MODE === 'personal-direct') {
   })
   void startGlasses()
   setInterval(() => {
-    if (fullPersonal()) { if (personalHostVisible && personalWindowVisible && !document.hidden && !quit) void poll(); return }
+    if (fullPersonal()) { if (personalHostVisible && personalWindowVisible && !document.hidden && !quit) { void poll(); void draw() }; return }
     if (personal.state.review && personal.state.review.expiresAt <= personal.serverNow()) personal.invalidate()
     if (personalHostVisible && !document.hidden && !quit) void draw()
   }, POLL_MS)
