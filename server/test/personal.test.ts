@@ -324,6 +324,7 @@ test('rotating the signer lease before TLS dispatch prevents the signed write', 
 test('Personal reconnect re-proves the same UID, fences an old review and keeps another UID independent', async t => {
   const { createPersonalServer } = await import('../src/personal-http.ts')
   const { createStore } = await import('../src/store.ts')
+  const { FakeExchange } = await import('../src/fake-exchange.ts')
   let now = 1_800_000_000_000
   const store = createStore(':memory:', () => now)
   const keys = ['fixture-first', 'fixture-second', 'fixture-rotated']
@@ -333,7 +334,9 @@ test('Personal reconnect re-proves the same UID, fences an old review and keeps 
   const tlsPending = new Promise<void>(resolve => { onPending = resolve })
   const allowTls = new Promise<void>(resolve => { onReady = resolve })
   let writes = 0
-  const server = createPersonalServer({ store, clock: () => now, transmit: async r => {
+  let instrumentReads = 0
+  const server = createPersonalServer({ store, clock: () => now, market: new FakeExchange(),
+    ownerStore: () => createStore(':memory:'), transmit: async r => {
     const key = r.headers['X-BAPI-API-KEY']
     if (r.method === 'POST') {
       onPending()
@@ -348,6 +351,9 @@ test('Personal reconnect re-proves the same UID, fences an old review and keeps 
     }))
     if (r.url.pathname.endsWith('/account/info')) return Response.json(result(account))
     if (r.url.pathname.endsWith('/position/list')) return Response.json(result({ category: 'linear', list: [position], nextPageCursor: '' }))
+    assert.equal(r.url.pathname, '/v5/market/instruments-info')
+    assert.equal(r.headers['X-BAPI-SIGN'], undefined)
+    instrumentReads++
     return Response.json(result({ category: 'linear', list: [instrument], nextPageCursor: '' }))
   } })
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
@@ -385,7 +391,16 @@ test('Personal reconnect re-proves the same UID, fences an old review and keeps 
   await connect(a.token, keys[0])
   await connect(b.token, keys[2], 409)
   await connect(b.token, keys[1])
+  const beforeMonitor = instrumentReads
+  const monitors = await Promise.all([a.token, b.token].map(token => call('monitor-ticket', {}, token)))
+  const snapshots = await Promise.all([
+    read(monitors[0].ticket, a.token, keys[0], false),
+    read(monitors[1].ticket, b.token, keys[1], false),
+  ])
+  assert.deepEqual(snapshots.map(r => r.monitor.account), ['…2345', '…3456'])
+  assert.equal(instrumentReads - beforeMonitor, 1)
   const old = await review(a.token, keys[0])
+  assert.equal(instrumentReads - beforeMonitor, 2, 'Review obtains fresh instrument constraints')
   const validating = await call('reserve', { proposalId: old.id }, a.token)
   const other = await review(b.token, keys[1])
   await call('reserve', { proposalId: other.id }, b.token)

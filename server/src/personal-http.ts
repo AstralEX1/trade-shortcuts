@@ -60,6 +60,7 @@ export function createPersonalServer(o: {
   const journal = store.openPersonalJournal(uid)
   const exchange = createPersonalBybit(o.transmit)
   const reads = createHybridReads(clock)
+  const loadInstrument = () => exchange({ kind: 'instruments' })
   const market = o.market && reads.market(o.market)
   const owners = new Map<string, ReturnType<typeof ownerApi>>()
   const ipAdmissions = new Map<string, number>()
@@ -235,7 +236,7 @@ export function createPersonalServer(o: {
       const [account, positions, instruments, wallet] = await Promise.allSettled([
         exchange(positionOps[0], envs[0], Infinity, active),
         exchange(positionOps[1], envs[1], Infinity, active),
-        exchange({ kind: 'instruments' }),
+        monitorAccount ? reads.personalInstrument(loadInstrument) : loadInstrument(),
         walletRead,
       ])
       if (account.status === 'rejected') throw account.reason

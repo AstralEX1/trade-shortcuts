@@ -41,6 +41,9 @@ export function createHybridReads(clock: () => number = Date.now) {
         symbols: () => read(['market', 'symbols'], INSTRUMENTS_MS, () => reader.symbols()),
       }
     },
+    personalInstrument(fetch: () => Promise<unknown>): Promise<unknown> {
+      return read(['market', 'personal-instrument'], FAST_MS, fetch)
+    },
     account(accountId: string, reader: HybridPrivateReads): HybridPrivateReads {
       return {
         positions: () => read(['account', accountId, 'positions'], FAST_MS, () => reader.positions()),
