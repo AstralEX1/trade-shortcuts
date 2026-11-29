@@ -231,7 +231,7 @@ export function createPersonalServer(o: {
           if (!consume([envelope])) throw changed()
           try { return await exchange(operation, envelope, job.expiresAt, stillActive) }
           catch (error) {
-            if (error instanceof PersonalRequestNotSent || error instanceof PersonalBybitError && ![10000,10016].includes(error.code)) {
+            if (error instanceof PersonalRequestNotSent || error instanceof PersonalBybitError && ![10000,10014,10016,110072,110079].includes(error.code)) {
               throw Object.assign(new Error(error.message), { name: 'ExchangeRejected' })
             }
             throw error
