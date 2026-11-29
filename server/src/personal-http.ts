@@ -2,7 +2,7 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { createServer } from 'node:http'
 import {
   PERSONAL_FRESH_MS, PERSONAL_KEY_ID, PERSONAL_ORDER_REF, PERSONAL_PREFIX, PERSONAL_REVIEW_MS, PERSONAL_SYMBOL, PERSONAL_WINDOW_MS,
-  encodeOperation, personalClose, samePersonalPosition,
+  encodeOperation, personalClose, samePersonalPosition, validPersonalPosition,
   OWNER_API_PREFIX, type PersonalEnvelope, type PersonalOperation, type PersonalReceipt, type PersonalReview, type PersonalSnapshot,
 } from '../../shared/personal-wire.ts'
 import { closeProposal, saveExecutionOutcome } from './execute.ts'
@@ -12,6 +12,8 @@ import { bestPersonalOrderEvidence, personalPosition, validOrderId, verifyPerson
 import { ownerApi } from './owner-api.ts'
 import type { createStore } from './store.ts'
 import type { Execution, Proposal } from './types.ts'
+import type { DemoSigner } from './demo-snapshot.ts'
+import { createHybridReads, type HybridMarket, type HybridPrivateReads } from './hybrid-reads.ts'
 
 type Body = Record<string, unknown>
 type Ticket = {
@@ -21,6 +23,7 @@ type Ticket = {
 const sha = (s: string) => createHash('sha256').update(s).digest('hex')
 const isToken = /^[A-Za-z0-9_-]{43}$/
 const ticketMs = 8000
+const DEMO_COOLDOWN_MS = 60_000
 const missing = () => new HttpError(404, 'Personal session or record not found')
 const changed = () => new HttpError(409, 'Review changed or expired. Request a new review.')
 const bad = () => new HttpError(400, 'Invalid Personal request')
@@ -42,6 +45,9 @@ function reconciliationOps(orderLinkId: string): PersonalOperation[] {
 export function createPersonalServer(o: {
   store: ReturnType<typeof createStore>; uid?: string; clock?: () => number
   demoSnapshot?: () => Promise<PersonalSnapshot>
+  demoSigner?: DemoSigner
+  market?: HybridMarket
+  demoReader?: HybridPrivateReads
   ownerStore?: (owner: string) => ReturnType<typeof createStore>
   relayIp?: string
   transmit?: (request: PersonalRequest) => Promise<Response>
@@ -50,6 +56,8 @@ export function createPersonalServer(o: {
   if (uid !== undefined && !/^[1-9][0-9]{3,19}$/.test(uid)) throw new Error('Set the pilot Testnet UID')
   const journal = store.openPersonalJournal(uid)
   const exchange = createPersonalBybit(o.transmit)
+  const reads = createHybridReads(clock)
+  const market = o.market && reads.market(o.market)
   const owners = new Map<string, ReturnType<typeof ownerApi>>()
   const ipAdmissions = new Map<string, number>()
   const tickets = new Map<string, Ticket>()
@@ -58,7 +66,7 @@ export function createPersonalServer(o: {
   let budgetSince = clock()
   let admissions = 0
   let requests = 0
-  let demoRead: Promise<PersonalSnapshot> | undefined
+  let demoRead: ReturnType<DemoSigner['read']> | undefined
   let nextDemoRead = 0
 
   function save(e: Execution, patch: Partial<Execution>) {
@@ -133,7 +141,9 @@ export function createPersonalServer(o: {
   }
 
   function makeReview(owner: string, accountId: string, snapshot: PersonalSnapshot) {
-    if (!snapshot.position) throw new HttpError(422, 'Open a small one-way BTCUSDT Testnet position first')
+    if (!snapshot.position || !validPersonalPosition(snapshot.position)) {
+      throw new HttpError(422, 'A one-way BTCUSDT position within the Testnet size cap is required')
+    }
     if (store.openExecutions().some(e => e.exchangeAccountId === accountId && !terminal(e))) throw new HttpError(409, 'Resolve the previous execution in History first')
     for (const [id] of reviews) {
       const before = store.proposal(id)
@@ -151,13 +161,13 @@ export function createPersonalServer(o: {
     store.transaction(() => {
       store.saveAlert({
         id, shortcutId: owner, version: 1, targetKey: p.symbol + ':0:' + p.epoch,
-        target: p.symbol, title: 'Personal Testnet close', actionType: 'CLOSE_POSITION', reason: 'Manual review',
+        target: p.symbol, title: snapshot.canTrade ? 'Shared Testnet close' : 'Personal Testnet close', actionType: 'CLOSE_POSITION', reason: 'Manual review',
         matched: [], priority: 'NORMAL', simulated: false, delivery: { glasses: true, phone: true }, channels: ['glasses'],
         status: 'Waiting for confirmation', createdAt: clock(),
       })
       store.saveProposal({
         id, exchangeAccountId: accountId, key: id, alertId: id, shortcutId: owner, version: 1, targetKey: p.symbol + ':0:' + p.epoch, epoch: p.epoch,
-        title: 'Personal Testnet close', detail: '', question: '', who: p.symbol, why: 'Manual review',
+        title: snapshot.canTrade ? 'Shared Testnet close' : 'Personal Testnet close', detail: '', question: '', who: p.symbol, why: 'Manual review',
         terms: { type: 'order', symbol: order.symbol, positionIdx: order.positionIdx, qty: order.qty, side: order.side,
           reduceOnly: true, orderLinkId: order.orderLinkId },
         status: 'PENDING', priority: 'NORMAL', simulated: false, createdAt: clock(), expiresAt: review.expiresAt,
@@ -247,6 +257,59 @@ export function createPersonalServer(o: {
     }
   }
 
+  function reserve(p: Proposal) {
+    if (p.status !== 'PENDING' || !reviews.has(p.id) || p.expiresAt <= clock()) throw changed()
+    return store.transaction(() => {
+      if (store.openExecutions().some(other => other.exchangeAccountId === p.exchangeAccountId && !terminal(other))) {
+        throw new HttpError(409, 'Another execution is unresolved')
+      }
+      const execution: Execution = { id: randomUUID(), exchangeAccountId: p.exchangeAccountId, proposalId: p.id,
+        idempotencyKey: 'personal:' + p.id, status: 'VALIDATING', message: '', terms: p.terms, filledQty: 0,
+        avgPrice: 0, createdAt: clock(), updatedAt: clock() }
+      store.saveProposal({ ...p, status: 'AUTHORIZED' })
+      saveExecutionOutcome(store, execution)
+      return execution
+    })
+  }
+
+  async function dispatch(p: Proposal, e: Execution, sendOrder: () => Promise<unknown>) {
+    let result: Execution
+    try {
+      const ack = await sendOrder()
+      if (p.terms.type !== 'order' || !isBody(ack) || ack.orderLinkId !== p.terms.orderLinkId || !validOrderId(ack.orderId)) throw new Error()
+      result = save(e, { status: 'ACKNOWLEDGED', orderId: ack.orderId })
+    } catch (error) {
+      // A stopped pre-send or definitive exchange rejection is terminal. A transport loss needs readback.
+      const rejected = error instanceof PersonalRequestNotSent || error instanceof PersonalBybitError && [10001, 10003, 10004, 10005, 10010, 110017].includes(error.code)
+      result = save(e, rejected ? { status: 'REJECTED', message: error.message } :
+        { status: 'UNKNOWN', message: 'Submission outcome unknown. Check Bybit and reconcile from History.' })
+    }
+    return { receipt: receipt(p, result) }
+  }
+
+  async function demoConfirm(signer: DemoSigner, p: Proposal, accountId: string, active: () => boolean) {
+    const existing = store.executionByProposal(p.id)
+    if (existing) return { receipt: receipt(p, existing) }
+    const e = reserve(p)
+    const card = reviews.get(p.id)!
+    const before = clock()
+    const verified = await signer.read().catch(() => null)
+    const pending = store.execution(e.id)
+    if (!pending || pending.status !== 'VALIDATING') return { receipt: receipt(p, pending) }
+    if (!active() || !verified?.writable || verified.accountId !== accountId ||
+      verified.snapshot.observedAt < before || !samePersonalPosition(card.snapshot, verified.snapshot)) {
+      return { receipt: receipt(p, save(e, { status: 'REJECTED', message: 'Could not verify the reviewed Testnet position' })) }
+    }
+    const deadline = Math.min(verified.snapshot.observedAt + PERSONAL_FRESH_MS, p.expiresAt)
+    if (deadline <= clock()) return { receipt: receipt(p, save(e, { status: 'REJECTED', message: 'Demo review expired' })) }
+    const sending = store.transaction(() => {
+      if (!journal.claimDemoWrite(accountId, DEMO_COOLDOWN_MS)) return save(e, { status: 'REJECTED', message: 'Shared Testnet account is cooling down' })
+      return save(e, { status: 'SUBMITTING' })
+    })
+    if (sending.status !== 'SUBMITTING') return { receipt: receipt(p, sending) }
+    return dispatch(p, sending, () => signer.close(card, deadline, active))
+  }
+
   async function submit(p: Proposal, keyDigest: string, raw: unknown, tokenDigest: string) {
     const e = store.executionByProposal(p.id)
     if (!e) throw changed()
@@ -269,18 +332,7 @@ export function createPersonalServer(o: {
       return save(e, { status: 'SUBMITTING' })
     })
     fresh.delete(p.id)
-    let result: Execution
-    try {
-      const ack = await exchange(operation, env, deadline, () => journal.session(tokenDigest)?.keyDigest === keyDigest)
-      if (!isBody(ack) || ack.orderLinkId !== review.orderLinkId || !validOrderId(ack.orderId)) throw new Error()
-      result = save(submitting, { status: 'ACKNOWLEDGED', orderId: ack.orderId })
-    } catch (error) {
-      // A stopped pre-send or definitive exchange rejection is terminal. A duplicate reference or transport failure needs readback.
-      const rejected = error instanceof PersonalRequestNotSent || error instanceof PersonalBybitError && [10001, 10003, 10004, 10005, 10010, 110017].includes(error.code)
-      result = save(submitting, rejected ? { status: 'REJECTED', message: error.message } :
-        { status: 'UNKNOWN', message: 'Submission outcome unknown. Check Bybit and reconcile from History.' })
-    }
-    return { receipt: receipt(p, result) }
+    return dispatch(p, submitting, () => exchange(operation, env, deadline, () => journal.session(tokenDigest)?.keyDigest === keyDigest))
   }
 
   function disarm(owner: string) {
@@ -331,24 +383,71 @@ export function createPersonalServer(o: {
       journal.revoke(owner)
       return {}
     }
-    if (session.mode === 'demo') {
-      if (route === 'GET history' && keyDigest) return { history: [] }
-      if (route !== 'POST demo') throw missing()
-      fields(body)
-      if (!o.demoSnapshot) throw new HttpError(503, 'Shared Testnet account is unavailable')
-      let snapshot: PersonalSnapshot
-      try {
-        const at = clock()
-        if (!demoRead || at >= nextDemoRead) {
-          nextDemoRead = Infinity
-          demoRead = o.demoSnapshot().finally(() => { nextDemoRead = at + 2000 })
-        }
-        snapshot = await demoRead
+    if (route === 'GET history' && keyDigest) {
+      return { history: journal.history(owner).filter(p => p.status !== 'PENDING' || p.expiresAt <= clock()).map(p => receipt(p)) }
+    }
+    if (route === 'POST dismiss' && keyDigest) {
+      fields(body, 'proposalId')
+      const p = requireProposal(owner, body.proposalId)
+      closeProposal(store, p, 'DISMISSED', 'Dismissed · nothing sent')
+      if (p.status === 'PENDING') {
+        fresh.delete(p.id)
+        reviews.delete(p.id)
       }
-      catch { throw new HttpError(503, 'Could not verify the shared Testnet account. Try again later.') }
-      if (!journal.session(tokenDigest)) throw missing()
-      if (!keyDigest && !journal.bind(owner, session.generation, 'shared-demo', 'demo', 'demo')) throw changed()
-      return { connection: snapshot }
+      return {}
+    }
+    if (session.mode === 'demo') {
+      const signer = o.demoSigner
+      if (route === 'POST demo') {
+        fields(body)
+        const readDemo = signer ? () => signer.read() : o.demoSnapshot ? async () => ({
+          accountId: 'shared-demo', writable: false, snapshot: await o.demoSnapshot!(),
+        }) : undefined
+        if (!readDemo) throw new HttpError(503, 'Shared Testnet account is unavailable')
+        let verified: Awaited<ReturnType<DemoSigner['read']>>
+        try {
+          const at = clock()
+          if (!demoRead || at >= nextDemoRead) {
+            nextDemoRead = Infinity
+            demoRead = readDemo().finally(() => { nextDemoRead = at + 2000 })
+          }
+          verified = await demoRead
+        } catch { throw new HttpError(503, 'Could not verify the shared Testnet account. Try again later.') }
+        if (!journal.session(tokenDigest)) throw missing()
+        if (!keyDigest && !journal.bind(owner, session.generation, verified.accountId, 'demo', 'demo')) throw changed()
+        if (keyDigest && session.accountId !== verified.accountId) throw new HttpError(409, 'Reconnect to the shared Testnet account')
+        return { connection: { ...verified.snapshot, ...(signer && { canTrade: verified.writable }) } }
+      }
+      if (!signer || !keyDigest || !session.accountId) throw missing()
+      const accountId = session.accountId
+      const active = () => journal.session(tokenDigest)?.keyDigest === keyDigest
+      if (route === 'POST demo-review') {
+        fields(body)
+        const verified = await signer.read()
+        if (!active() || verified.accountId !== accountId) throw missing()
+        if (!verified.writable) throw new HttpError(409, 'The shared Testnet account is read-only')
+        if (clock() - verified.snapshot.observedAt >= PERSONAL_FRESH_MS) throw changed()
+        return { review: makeReview(owner, accountId, { ...verified.snapshot, canTrade: true }) }
+      }
+      if (route === 'POST demo-confirm') {
+        fields(body, 'proposalId')
+        const p = requireProposal(owner, body.proposalId)
+        if (p.exchangeAccountId !== accountId) throw missing()
+        return demoConfirm(signer, p, accountId, active)
+      }
+      if (route === 'POST demo-reconcile') {
+        fields(body, 'proposalId')
+        const p = requireProposal(owner, body.proposalId)
+        const e = store.executionByProposal(p.id)
+        if (!e || p.terms.type !== 'order' || p.exchangeAccountId !== accountId) throw missing()
+        if (!reconcilable(e)) return { receipt: receipt(p, e) }
+        const evidence = await signer.orderEvidence(accountId, p.terms.orderLinkId)
+        if (!active()) throw missing()
+        const current = store.execution(e.id)!
+        const found = reconcilable(current) && bestPersonalOrderEvidence(current, evidence)
+        return { receipt: receipt(p, found ? save(current, found) : current) }
+      }
+      throw missing()
     }
     switch (route) {
       case 'POST connect-ticket':
@@ -366,8 +465,6 @@ export function createPersonalServer(o: {
     }
     if (!keyDigest) throw missing()
     switch (route) {
-      case 'GET history':
-        return { history: journal.history(owner).filter(p => p.status !== 'PENDING' || p.expiresAt <= clock()).map(p => receipt(p)) }
       case 'POST review-ticket':
         fields(body)
         return issue({ owner, keyDigest, operations: [...positionOps], purpose: 'review' })
@@ -376,24 +473,15 @@ export function createPersonalServer(o: {
         const p = requireProposal(owner, body.proposalId)
         const existing = store.executionByProposal(p.id)
         if (existing) return { receipt: receipt(p, existing) }
-        if (p.status !== 'PENDING' || !reviews.has(p.id) || p.expiresAt <= clock()) throw changed()
-        const e = store.transaction(() => {
-          if (store.openExecutions().some(other => other.exchangeAccountId === session.accountId && !terminal(other))) throw new HttpError(409, 'Another execution is unresolved')
-          const e: Execution = { id: randomUUID(), exchangeAccountId: p.exchangeAccountId, proposalId: p.id, idempotencyKey: 'personal:' + p.id, status: 'VALIDATING',
-            message: '', terms: p.terms, filledQty: 0, avgPrice: 0, createdAt: clock(), updatedAt: clock() }
-          store.saveProposal({ ...p, status: 'AUTHORIZED' })
-          saveExecutionOutcome(store, e)
-          return e
-        })
+        const e = reserve(p)
         const challenge = issue({ owner, keyDigest, operations: [...positionOps], purpose: 'validate', proposalId: p.id })
         return { receipt: receipt(p, e), ...challenge }
       }
-      case 'POST dismiss':
       case 'POST abort': {
         fields(body, 'proposalId')
         const p = requireProposal(owner, body.proposalId)
         const e = store.executionByProposal(p.id)
-        if (route === 'POST abort' && e?.status === 'VALIDATING') save(e, { status: 'REJECTED', message: 'Local confirmation ended before submission' })
+        if (e?.status === 'VALIDATING') save(e, { status: 'REJECTED', message: 'Local confirmation ended before submission' })
         closeProposal(store, p, 'DISMISSED', 'Dismissed · nothing sent')
         fresh.delete(p.id)
         reviews.delete(p.id)
@@ -447,7 +535,10 @@ export function createPersonalServer(o: {
         if (!session?.keyDigest || !session.accountId) throw missing()
         let api = owners.get(digest)
         if (!api) {
-          api = ownerApi(o.ownerStore!(session.owner), clock, () => !!journal.session(digest)?.keyDigest)
+          const privateReads = session.mode === 'demo' && o.demoReader ? reads.account(session.accountId, o.demoReader) : undefined
+          const reader = privateReads && { ...privateReads, fillsSince: async (at: number) =>
+            (await privateReads.fillsSince(at)).filter(fill => journal.ownsOrderReference(session.owner, fill.orderLinkId)) }
+          api = ownerApi(o.ownerStore!(session.owner), clock, () => !!journal.session(digest)?.keyDigest, market, reader)
           owners.set(digest, api)
         }
         req.url = '/api' + path.slice(OWNER_API_PREFIX.length)

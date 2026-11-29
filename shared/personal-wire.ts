@@ -63,7 +63,7 @@ export type PersonalPosition = {
   symbol: typeof PERSONAL_SYMBOL; side: PersonalSide; positionIdx: 0; epoch: string; qty: string
   markPrice: string; qtyStep: string; minQty: string; maxQty: string; minNotional: string
 }
-export type PersonalSnapshot = { account: string; observedAt: number; position: PersonalPosition | null }
+export type PersonalSnapshot = { account: string; observedAt: number; position: PersonalPosition | null; canTrade?: boolean }
 export type PersonalReview = { id: string; orderLinkId: string; expiresAt: number; snapshot: PersonalSnapshot & { position: PersonalPosition } }
 export type PersonalTicket = { ticket: string; issuedAt: number }
 export type PersonalReceipt = {

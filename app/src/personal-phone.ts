@@ -40,7 +40,7 @@ export function mountPersonalPhone(root: HTMLElement, client: ReturnType<typeof 
     autocapitalize: 'none', autocorrect: 'off', spellcheck: 'false', maxlength: 128, disabled: true })
   const secret = h('input', { id: 'personal-secret', class: 'row__input', type: 'password', autocomplete: 'off', maxlength: 256, disabled: true })
   const connect = h('button', { id: 'personal-connect', class: 'row--btn is-accent', type: 'submit', disabled: true }, 'Connect Bybit Testnet')
-  const demo = h('button', { id: 'personal-demo', class: 'row--btn', type: 'button', disabled: true }, 'Try Demo · read-only')
+  const demo = h('button', { id: 'personal-demo', class: 'row--btn', type: 'button', disabled: true }, 'Try Demo')
   const replace = h('button', { id: 'personal-replace', class: 'row--btn', type: 'button', hidden: true, disabled: true }, 'Replace previous signer')
   const form = h('form', { class: 'group', autocomplete: 'off' },
     h('label', { class: 'row row--field' }, h('span', {}, 'API Key'), key),
@@ -86,8 +86,8 @@ export function mountPersonalPhone(root: HTMLElement, client: ReturnType<typeof 
     actions.hidden = !snapshot && !mode
     reconnect.hidden = !snapshot
     reconnect.disabled = busy
-    review.hidden = mode !== 'personal' || !snapshot
-    review.disabled = busy || mode !== 'personal' || !glassesReady()
+    review.hidden = !snapshot || (mode === 'demo' && !snapshot.canTrade)
+    review.disabled = busy || !snapshot?.position || !glassesReady()
     disconnect.disabled = busy
     refresh.disabled = !snapshot || busy
     recovery.hidden = mode !== 'personal' || !snapshot
@@ -95,7 +95,7 @@ export function mountPersonalPhone(root: HTMLElement, client: ReturnType<typeof 
     recoveryRef.disabled = busy
     message.textContent = text
     account.textContent = snapshot ? [
-      mode === 'demo' ? 'Shared Testnet account' : 'Testnet ' + snapshot.account, snapshot.position ? `${snapshot.position.symbol} ${snapshot.position.side === 'Buy' ? 'long' : 'short'} · ${snapshot.position.qty} BTC` : 'No open BTCUSDT position',
+      mode === 'demo' ? 'Shared Testnet account' : 'Testnet ' + snapshot.account, snapshot.position ? `${snapshot.position.symbol} ${snapshot.position.side === 'Buy' ? 'long' : 'short'} · ${snapshot.position.qty} BTC` : mode === 'demo' ? 'Demo close unavailable · no open BTCUSDT position' : 'No open BTCUSDT position',
       'Read at ' + new Date(snapshot.observedAt).toLocaleTimeString(),
     ].join(' · ') : ''
     guidance.textContent = relayIp ? `Use relay IP for the Testnet key allowlist: ${relayIp}` : ''

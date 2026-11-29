@@ -4,9 +4,8 @@ import { STARTER_RULES } from './registry.ts'
 import { createSession } from './session.ts'
 import type { Store } from './store.ts'
 import type { Exchange } from './types.ts'
+import type { HybridMarket, HybridPrivateReads } from './hybrid-reads.ts'
 
-// Phase 2 exposes owner records and the editor. Exchange monitoring and confirmed
-// submissions get their own account-scoped adapter in phase 3.
 const paused = async (): Promise<never> => { throw new HttpError(409, 'Account monitoring is paused') }
 const offline: Exchange = {
   balance: paused, positions: paused, openOrders: paused, fillsSince: paused, ticker: paused,
@@ -15,10 +14,35 @@ const offline: Exchange = {
   placeOrder: paused, cancelOrder: paused, order: paused,
 }
 
-export function ownerApi(store: Store, clock: () => number, active: () => boolean) {
+export function ownerApi(
+  store: Store, clock: () => number, active: () => boolean, market?: HybridMarket, reader?: HybridPrivateReads,
+) {
   store.seed(STARTER_RULES)
   const notifier = createNotifier({ store, clock })
-  const session = createSession(offline, store, clock, notifier.route)
-  const handle = createApiHandler({ session, store, notifier, token: '', source: 'Testnet · monitoring paused' }, { active })
-  return { handle, close: () => store.close() }
+  const session = createSession({ ...offline, ...market, ...reader }, store, clock, notifier.route, !!reader)
+  const handle = createApiHandler({
+    session, store, notifier, token: '',
+    source: reader ? 'Shared Testnet account · notification monitoring' : 'Testnet · monitoring paused',
+  }, { active })
+  let reading: Promise<void> | undefined
+  let readAt = -Infinity
+  const refresh = () => {
+    if (!reader || !active()) return
+    if (reading) return reading
+    if (clock() - readAt < 2000) return
+    readAt = clock()
+    const next = session.tick().finally(() => { reading = undefined })
+    reading = next
+    return next
+  }
+  return {
+    async handle(req: Parameters<typeof handle>[0], res: Parameters<typeof handle>[1]) {
+      if (req.method === 'GET' && /^\/api\/(?:state|notifications|positions|orders\/open)(?:\?|$)/.test(req.url ?? '')) await refresh()
+      return handle(req, res)
+    },
+    close() {
+      if (reading) void reading.then(store.close, store.close)
+      else store.close()
+    },
+  }
 }

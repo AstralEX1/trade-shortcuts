@@ -366,10 +366,11 @@ function detail(p: Position, at: number, total: number, v: View): Screen {
 const TAP: Record<Choice, string> = { dismiss: 'tap: dismiss', confirm: 'tap: confirm', ok: 'tap: OK', review: 'tap: review', close: 'tap: close', pick: 'tap: pick', 'ack-glasses-test': 'tap: OK' }
 
 export function personalScreen(o: {
-  review: PersonalReview | null; cursor: View['cursor']; account?: string; status: string; mode?: 'personal' | 'demo' | null
+  review: PersonalReview | null; cursor: View['cursor']; account?: string; status: string; mode?: 'personal' | 'demo' | null; demoWritable?: boolean
 }): Screen {
-  if (o.mode === 'demo') return {
-    layout: 'quiet', key: 'demo', text: { top: 'Shared Testnet account', risk: 'Read-only preview' },
+  if (o.mode === 'demo' && !o.review) return {
+    layout: 'quiet', key: 'demo', text: { top: 'Shared Testnet account',
+      risk: o.demoWritable ? fit(o.status || 'Open a review on your phone', INNER_PX.risk) : 'Read-only preview' },
     tone: { ...TONE }, icon: '', choices: [], at: 0, card: null,
   }
   const card = o.review
@@ -382,7 +383,7 @@ export function personalScreen(o: {
   return framed({
     layout: 'review', key: 'personal:' + card.id, card: null, icon: 'check',
     head: { ask: `Close ${p.qty} ${p.symbol} ${sideWord(p.side)}?`,
-      terms: `Testnet ${card.snapshot.account} · one-way (slot 0)\nMarket · reduce-only · ${PERSONAL_SLIPPAGE}% tolerance` },
+      terms: `${o.mode === 'demo' ? 'Shared Testnet · slot 0' : 'Testnet ' + card.snapshot.account + ' · one-way (slot 0)'}\nMarket · reduce-only · ${PERSONAL_SLIPPAGE}% tolerance` },
     labels: ['Dismiss', `${p.side === 'Buy' ? 'Sell' : 'Buy'} ${p.qty} BTC · confirm`], choices: ['dismiss', 'confirm'],
     hint: at => `swipe: choose · ${TAP[at ? 'confirm' : 'dismiss']}`,
   }, { cursor: o.cursor })

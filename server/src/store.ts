@@ -424,7 +424,7 @@ export function createStore(path: string, clock: () => number = Date.now) {
         bind(owner: string, generation: number, accountId: string, keyDigest: string, mode: HybridMode) {
           return store.transaction(() => {
             const now = clock()
-            if (mode === 'personal' && get('SELECT 1 FROM personal_sessions WHERE owner != ? AND account_id = ? AND expires_at > ?', owner, accountId, now)) return false
+            if (mode === 'personal' && get("SELECT 1 FROM personal_sessions WHERE mode = 'personal' AND owner != ? AND account_id = ? AND expires_at > ?", owner, accountId, now)) return false
             const result = db.prepare(`UPDATE personal_sessions SET key_digest = ?, account_id = ?, expires_at = ?
               WHERE owner = ? AND generation = ? AND mode = ? AND expires_at > ? AND key_digest IS NULL AND (account_id IS NULL OR account_id = ?)`)
               .run(keyDigest, accountId, now + 2 * 60 * 60_000, owner, generation, mode, now, accountId)
@@ -433,6 +433,18 @@ export function createStore(path: string, clock: () => number = Date.now) {
         },
         revoke(owner: string) {
           run('DELETE FROM personal_sessions WHERE owner = ?', owner)
+        },
+        ownsOrderReference(owner: string, orderLinkId: string) {
+          return !!get(`SELECT 1 FROM proposals WHERE account_id = ? AND shortcut_id = ?
+            AND json_extract(json, '$.terms.orderLinkId') = ?`, ACCOUNT, owner, orderLinkId)
+        },
+        claimDemoWrite(accountId: string, cooldownMs: number) {
+          const key = 'demo-write:' + accountId
+          const previous = get('SELECT value FROM meta WHERE key = ?', key)
+          const now = clock()
+          if (previous && now < Number(previous.value) + cooldownMs) return false
+          run('INSERT OR REPLACE INTO meta VALUES (?, ?)', key, String(now))
+          return true
         },
         consume(digests: string[], expiresAt: number) {
           return store.transaction(() => {

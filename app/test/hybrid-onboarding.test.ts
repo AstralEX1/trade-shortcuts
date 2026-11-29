@@ -65,3 +65,45 @@ test('cold launch starts empty and a rotated in-memory capability requires a new
   assert.deepEqual(client.state.snapshot, { account: '…1234', observedAt: 1000, position: null })
   assert.deepEqual(calls, ['session', 'connect-ticket', 'read', 'history', 'resume', 'connect-ticket', 'read', 'connect-ticket', 'read', 'history'])
 })
+
+test('a writable Demo review needs a lens choice and never uses the phone HMAC signer', async () => {
+  const now = 2000
+  let writes = 0
+  let visible = true
+  const snapshot = { account: 'Shared Testnet account', observedAt: now, canTrade: true,
+    position: { symbol: 'BTCUSDT', side: 'Buy', positionIdx: 0, epoch: '17', qty: '0.004', markPrice: '50000',
+      qtyStep: '0.001', minQty: '0.001', maxQty: '1', minNotional: '5' } }
+  const review = { id: 'e988ee09-b5b2-4c01-a1ee-e25898a0f8d0', orderLinkId: 'hl-' + 'a'.repeat(32), expiresAt: now + 30_000, snapshot }
+  const client = createPersonalClient({
+    now: () => now, foreground: () => visible, changed: () => {},
+    sign: async () => assert.fail('Demo must use its own server signer'),
+    async request(route, _token, body) {
+      switch (route) {
+        case 'session': return { token: 'fixture', mode: 'demo' }
+        case 'demo': return { connection: snapshot }
+        case 'history': return { history: [] }
+        case 'demo-review': return { review }
+        case 'dismiss': return {}
+        case 'demo-confirm':
+          assert.deepEqual(body, { proposalId: review.id })
+          writes++
+          return { receipt: { status: 'ACKNOWLEDGED' } }
+        default: assert.fail('Unexpected Demo request: ' + route)
+      }
+    },
+  })
+  await client.tryDemo()
+  await client.requestReview()
+  assert.ok(client.state.review)
+  await client.choose(client.state.review, 'dismiss')
+  assert.equal(writes, 0)
+  await client.requestReview()
+  assert.ok(client.state.review)
+  visible = false
+  await client.choose(client.state.review, 'confirm')
+  assert.equal(writes, 0)
+  visible = true
+  const displayed = client.state.review
+  await Promise.all([client.choose(displayed, 'confirm'), client.choose(displayed, 'confirm')])
+  assert.equal(writes, 1)
+})

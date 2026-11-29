@@ -119,6 +119,10 @@ export function createPersonalClient(o: {
   async function reconcile(c: Connection, row: PersonalReceipt, mark: number) {
     if (!foreground(mark) || !['ACKNOWLEDGED', 'PARTIALLY_FILLED', 'UNKNOWN'].includes(row.status) ||
       row.terminal || !PERSONAL_ORDER_REF.test(row.orderLinkId)) return
+    if (c.mode === 'demo') {
+      await call('demo-reconcile', c.token, { proposalId: row.proposalId })
+      return
+    }
     const ticket = await challenge<PersonalTicket>('reconcile-ticket', c.token, { proposalId: row.proposalId })
     if (!foreground(mark)) return
     const ref = { symbol: PERSONAL_SYMBOL, orderLinkId: row.orderLinkId } as const
@@ -176,7 +180,7 @@ export function createPersonalClient(o: {
         connection = c
         const { connection: snapshot } = await call<{ connection: PersonalSnapshot }>('demo', c.token, {})
         if (!foreground(mark) || !fresh(snapshot) || !validSnapshot(snapshot, 'demo')) throw new Error()
-        update({ mode: 'demo', relayIp: c.relayIp, replaceNeeded: false, snapshot, message: 'Shared Testnet account connected · read-only' })
+        update({ mode: 'demo', relayIp: c.relayIp, replaceNeeded: false, snapshot, message: snapshot.canTrade ? 'Shared Testnet account connected' : 'Shared Testnet account connected · read-only' })
         await refreshHistory(c).catch(() => {})
       } catch (error) {
         if (c) await call('disconnect', c.token, {}).catch(() => {})
@@ -207,7 +211,7 @@ export function createPersonalClient(o: {
         if (c.mode === 'demo') {
           const { connection: snapshot } = await call<{ connection: PersonalSnapshot }>('demo', c.token, {})
           if (!foreground(mark) || !fresh(snapshot) || !validSnapshot(snapshot, 'demo')) throw new Error()
-          update({ snapshot, message: 'Shared Testnet account connected · read-only' })
+          update({ snapshot, message: snapshot.canTrade ? 'Shared Testnet account connected' : 'Shared Testnet account connected · read-only' })
           await refreshHistory(c).catch(() => {})
         }
       } catch {
@@ -221,17 +225,22 @@ export function createPersonalClient(o: {
     async requestReview() {
       const c = connection
       if (!c || !o.foreground()) return
-      if (c.mode === 'demo') {
-        update({ message: 'Demo trading is unavailable in this build.' })
+      if (c.mode === 'demo' && !state.snapshot?.canTrade) {
+        update({ message: 'The shared Testnet account is read-only.' })
         return
       }
-      if (!c.key || !c.apiKey || !attempt()) return
+      if ((c.mode === 'personal' && (!c.key || !c.apiKey)) || !attempt()) return
       const mark = ++generation
       update({ review: null, lastProposalId: '' })
       try {
-        const slot = await challenge<PersonalTicket>('review-ticket', c.token, {})
-        if (!foreground(mark)) return
-        const { review } = await read<{ review: PersonalReview }>(c, slot, positionOps)
+        let review: PersonalReview
+        if (c.mode === 'demo') {
+          review = (await call<{ review: PersonalReview }>('demo-review', c.token, {})).review
+        } else {
+          const slot = await challenge<PersonalTicket>('review-ticket', c.token, {})
+          if (!foreground(mark)) return
+          review = (await read<{ review: PersonalReview }>(c, slot, positionOps)).review
+        }
         if (!foreground(mark) || review.snapshot.account !== state.snapshot?.account || !fresh(review.snapshot) ||
           !validPersonalPosition(review.snapshot.position) || !/^[a-f0-9-]{36}$/.test(review.id) || !PERSONAL_ORDER_REF.test(review.orderLinkId) ||
           !Number.isSafeInteger(review.expiresAt) || review.expiresAt <= serverNow() ||
@@ -250,7 +259,8 @@ export function createPersonalClient(o: {
     },
     async choose(displayed: PersonalReview, choice: 'dismiss' | 'confirm') {
       const c = connection
-      if (!c || c.mode !== 'personal' || !c.key || !c.apiKey || !o.foreground() || displayed !== state.review) return
+      if (!c || !o.foreground() || displayed !== state.review ||
+        (c.mode === 'personal' ? !c.key || !c.apiKey : !state.snapshot?.canTrade)) return
       if (displayed.expiresAt <= serverNow()) {
         update({ review: null, message: 'Review expired. Open a new review.' })
         return
@@ -264,6 +274,13 @@ export function createPersonalClient(o: {
         if (choice === 'dismiss') {
           await call('dismiss', c.token, body)
           update({ message: 'Dismissed · nothing sent' })
+          return
+        }
+        if (c.mode === 'demo') {
+          if (!foreground(mark) || displayed !== state.review) throw new Error()
+          step = 'submitting'
+          const { receipt } = await call<{ receipt: PersonalReceipt }>('demo-confirm', c.token, body)
+          update({ message: receipt.status === 'ACKNOWLEDGED' ? 'Bybit acknowledged · waiting for fill' : 'See execution status in History' })
           return
         }
         const r = await challenge<Reservation>('reserve', c.token, body)
@@ -280,7 +297,7 @@ export function createPersonalClient(o: {
         const result = await call<{ receipt: PersonalReceipt }>('submit', c.token, { ...body, envelope: signed })
         update({ message: result.receipt.status === 'ACKNOWLEDGED' ? 'Bybit acknowledged · waiting for fill' : 'See execution status in History' })
       } catch {
-        if (choice === 'confirm' && step === 'before-submit') await call('abort', c.token, body).catch(() => {})
+        if (c.mode === 'personal' && choice === 'confirm' && step === 'before-submit') await call('abort', c.token, body).catch(() => {})
         update({ message: step === 'submitting' ? 'Reply lost. Check History and Bybit for the outcome.' : 'Review ended. No order was sent from this review.' })
       } finally {
         update({ review: null })

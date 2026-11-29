@@ -3,8 +3,9 @@ import { isIPv4 } from 'node:net'
 import { fileURLToPath } from 'node:url'
 import { join } from 'node:path'
 import { createPersonalServer } from './personal-http.ts'
-import { createDemoSnapshot } from './demo-snapshot.ts'
+import { createDemoSigner } from './demo-snapshot.ts'
 import { createStore } from './store.ts'
+import { createBybit } from './bybit.ts'
 
 const port = Number(process.env.PERSONAL_PORT ?? 8789)
 const relayIp = process.env.HYBRID_EGRESS_IP
@@ -16,8 +17,11 @@ if (!!key !== !!secret) throw new Error('Configure both operator Testnet credent
 const root = fileURLToPath(new URL('../data/hybrid-v2/', import.meta.url))
 mkdirSync(root, { recursive: true, mode: 0o700 })
 const store = createStore(join(root, 'sessions.db'))
+const base = 'https://api-testnet.bybit.com'
 const relay = createPersonalServer({
-  store, relayIp, demoSnapshot: key && secret ? createDemoSnapshot(key, secret, { relayIp }) : undefined,
+  market: createBybit({ base, key: '', secret: '', readOnly: true }),
+  demoReader: key && secret ? createBybit({ base, key, secret, completePrivateReads: true, readOnly: true }) : undefined,
+  store, relayIp, demoSigner: key && secret ? createDemoSigner(key, secret, { relayIp }) : undefined,
   ownerStore: owner => createStore(join(root, 'owners', owner + '.db')),
 })
 relay.listen(port, '127.0.0.1', () => console.log('Hybrid Testnet relay listening on loopback port ' + port))

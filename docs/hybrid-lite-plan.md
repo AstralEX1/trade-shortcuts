@@ -46,6 +46,12 @@ On cold launch, check both choices and the History disclosure. Join Try Demo wit
 - [ ] Add the Demo Signer limited to the operator’s Testnet account. Assume one judge. Reuse the account executor and normal session ownership checks. Allow one instrument, cap order size and apply an account-wide cooldown that survives starting a new session. Test both limits and a repeated confirmation. One judge can complete acceptance on one device. A flat shared account should offer a capped confirmed open at existing leverage or explain unavailability; no automatic funding, reset or position seeding via exchange writes.
 - [ ] Run `node --test server/test/{bybit,session,reconcile,store,http,engine,proposals}.test.ts` in a shell supporting brace expansion and the full repo checks. Replay the public browser scenario against the fake exchange and confirm it produces no external private requests. Verify legacy fake/public mode cannot select the Demo Signer.
 
+### Phase 3 shared-account close and monitoring
+
+The Hybrid build offers a full reduce-only BTCUSDT close for an operator-owned read/write Testnet account, within the existing 0.01 BTC cap. A flat or read-only account has no executable Demo action. The lens defaults to Dismiss. Confirm rechecks the exact position and account, journals the attempt, and applies a 60-second cooldown by exchange UID. History retains separate acknowledgement, verification and unknown states. The existing public paper path has no Demo signer.
+
+Demo owner routes use shared public market reads and account-scoped private snapshots with independent per-owner Notify evaluation. An incomplete position or order cycle pauses private state. An unavailable balance has no numeric value. Record attribution limits shared fill events to the owner who placed the order. The editor and runtime still need the Personal signed monitoring cycle and the connection from rule proposals to typed confirmed writes.
+
 ## 4. Security, physical devices and judge rehearsal
 
 **Depends on phase 3.** Update the manifest, build and privacy disclosures, listing and judge walkthrough only when accurate. Include the official package origin, private financial data processed, credential lifetimes, shared Demo behavior and optional voice handling. Keep reviewer access separate from operator credentials.
