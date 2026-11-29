@@ -4,7 +4,7 @@ import type { AlertDetails, ApiKeyInfo } from './types.ts'
 import { PHRASE, type Command, type Session } from './session.ts'
 import { StoreError, validateSettings, type Store } from './store.ts'
 import type { createNotifier } from './notify.ts'
-import { ACTION_TITLE, TEMPLATES, catalog, type Draft } from './registry.ts'
+import { ACTION_TITLE, TEMPLATES, catalog, type Draft, type Template } from './registry.ts'
 import { validateShortcut } from './validate.ts'
 import { actionSummary, conditionSummary, executionLine } from './proposals.ts'
 import { answerOf, closeIntent } from './rules.ts'
@@ -18,7 +18,7 @@ const API_KEY_TTL_MS = 60_000
 const GLASSES_TEST_MS = 90_000
 const GLASSES_TEST_RESULT_MS = 30_000
 
-class HttpError extends Error {
+export class HttpError extends Error {
   status: number
   constructor(status: number, message: string) {
     super(message)
@@ -26,7 +26,7 @@ class HttpError extends Error {
   }
 }
 
-function send(res: ServerResponse, status: number, body?: unknown) {
+export function send(res: ServerResponse, status: number, body?: unknown) {
   res.writeHead(status, body === undefined ? {} : { 'Content-Type': 'application/json' })
   res.end(body === undefined ? undefined : JSON.stringify(body))
 }
@@ -38,7 +38,7 @@ function authorized(header: string | undefined, token: string): boolean {
 }
 
 /** Reads the body. Over the limit the rest is drained and discarded so the client still gets the 413. */
-function readBody(req: IncomingMessage, max: number): Promise<Buffer> {
+export function readBody(req: IncomingMessage, max: number): Promise<Buffer> {
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = []
     let size = 0
@@ -70,11 +70,27 @@ const version = (v: unknown) => {
 export type Transcribe = (pcm: Uint8Array) => Promise<string>
 type Notifier = ReturnType<typeof createNotifier>
 
-export function createServer(d: {
+type ApiDependencies = {
   session: Session; store: Store; token: string; publicDemo?: boolean
   notifier?: Notifier; transcribe?: Transcribe; source?: string; apiKeyInfo?: () => Promise<ApiKeyInfo>
-}): Server {
+}
+
+/** Legacy server for its one configured account. */
+export function createServer(d: ApiDependencies): Server {
+  return createHttpServer(createApiHandler(d))
+}
+
+/** A scoped caller must authorize the owner before invoking the handler. */
+export function createApiHandler(d: ApiDependencies, scope?: { active(): boolean; templates?: Template[]; supports?(rule: ReturnType<Store['listShortcuts']>[number]): boolean }) {
   const { session, store } = d
+  const active = () => {
+    if (scope && !scope.active()) throw new HttpError(404, 'Not found')
+  }
+  const json = async (req: IncomingMessage) => {
+    const body = await readJson(req)
+    active()
+    return body
+  }
   let apiKey: { at: number; value: ApiKeyInfo | null; error?: string } | null = null
   const glassesTests = new Map<string, { id: string; expiresAt: number; acknowledged: boolean }>()
   /** A tile's When and Do summaries: worded here once, for shortcuts and templates (home shows logo + title). */
@@ -85,7 +101,8 @@ export function createServer(d: {
     ...r, title: r.name ?? (r.voicePhrase ? phraseTitle(r.voicePhrase) : ACTION_TITLE[r.action.type]), ...lines(r),
   })
 
-  return createHttpServer(async (req, res) => {
+  return async (req: IncomingMessage, res: ServerResponse) => {
+    // Any origin: the Even Hub WebView origin varies, and every route needs the token anyway.
     res.setHeader('Access-Control-Allow-Origin', '*')
     res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type')
     res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS')
@@ -99,9 +116,11 @@ export function createServer(d: {
     }
     const path = url.pathname
     if (!path.startsWith('/api/')) return send(res, 404, { error: 'Not found' })
-    if (!d.publicDemo && !authorized(req.headers.authorization, d.token)) return send(res, 401, { error: 'Unauthorized' })
+    if (!scope && !d.publicDemo && !authorized(req.headers.authorization, d.token)) return send(res, 401, { error: 'Unauthorized' })
 
     try {
+      active()
+      if (scope && (path === '/api/command' || path === '/api/voice')) throw new HttpError(404, 'Not found')
       const route = `${req.method} ${path}`
       const num = (name: string) => (url.searchParams.has(name) ? Number(url.searchParams.get(name)) : undefined)
 
@@ -136,7 +155,12 @@ export function createServer(d: {
       }
       const proposal = path.match(/^\/api\/proposals\/([\w-]+)\/(confirm|dismiss|pick)$/)
       if (proposal && req.method === 'POST') {
-        const b = await readJson(req)
+        if (scope) {
+          const record = store.proposal(proposal[1])
+          if (!record) throw new HttpError(404, 'Not found')
+          if (!record.simulated && proposal[2] !== 'dismiss') throw new HttpError(409, 'Requires a current signer review')
+        }
+        const b = await json(req)
         if (proposal[2] === 'pick') {
           if (typeof b.size !== 'number' || typeof b.leverage !== 'number') throw new HttpError(400, 'Expected {size, leverage}')
           return send(res, 200, await session.pick(proposal[1], b.size, b.leverage))
@@ -171,7 +195,7 @@ export function createServer(d: {
         return send(res, 200, { heard, answer: answerOf(heard), close: closeIntent(heard) })
       }
       if (route === 'POST /api/command') {
-        const b = await readJson(req)
+        const b = await json(req)
         if (typeof b.command !== 'string' || !Object.hasOwn(PHRASE, b.command)) throw new HttpError(400, 'Expected {command: "stop" | "lock" | "close"}')
         const at = b.position as { symbol?: unknown; positionIdx?: unknown } | undefined
         if (at !== undefined && (typeof at?.symbol !== 'string' || !Number.isInteger(at.positionIdx))) throw new HttpError(400, 'Expected {position: {symbol, positionIdx}}')
@@ -180,24 +204,32 @@ export function createServer(d: {
 
       // Shortcuts, editor
       if (route === 'GET /api/catalog') return send(res, 200, catalog())
-      if (route === 'GET /api/templates') return send(res, 200, TEMPLATES.map(t => ({ ...t, ...lines(t.draft) })))
+      if (route === 'GET /api/templates') return send(res, 200, (scope?.templates ?? TEMPLATES).map(t => ({ ...t, ...lines(t.draft) })))
       if (route === 'GET /api/shortcuts') return send(res, 200, store.listShortcuts().map(tile))
       if (route === 'POST /api/shortcuts/validate') {
-        const b = await readJson(req)
+        const b = await json(req)
         const v = validateShortcut(b, { phrasesInUse: store.phrasesInUse(typeof b.id === 'string' ? b.id : undefined) })
         return send(res, 200, v.value ? { ...v, targets: session.preview(v.value) } : v)
       }
       if (route === 'POST /api/shortcuts') {
-        const b = await readJson(req)
-        if (typeof b.templateId === 'string') return send(res, 201, tile(store.createFromTemplate(b.templateId)))
+        const b = await json(req)
+        if (typeof b.templateId === 'string') {
+          if (!scope?.templates) return send(res, 201, tile(store.createFromTemplate(b.templateId)))
+          const template = scope.templates.find(t => t.id === b.templateId)
+          if (!template) throw new HttpError(404, 'Template not available')
+          const created = store.createShortcut({ ...template.draft, name: template.sub })
+          if (!created.ok) throw new HttpError(400, 'Invalid template')
+          return send(res, 201, tile(created.shortcut))
+        }
         const r = store.createShortcut(b)
         return r.ok ? send(res, 201, tile(r.shortcut)) : send(res, 400, { error: r.issues[0]?.message ?? 'Invalid shortcut', issues: r.issues })
       }
       const shortcut = path.match(/^\/api\/shortcuts\/([\w-]+)(?:\/(enable|pause|test))?$/)
       if (shortcut) {
         const [, id, verb] = shortcut
+        if (scope && !store.getShortcut(id)) throw new HttpError(404, 'Not found')
         if (req.method === 'PUT' && !verb) {
-          const b = await readJson(req)
+          const b = await json(req)
           const r = store.updateShortcut(id, b, version(b.version))
           return r.ok ? send(res, 200, tile(r.shortcut)) : send(res, 400, { error: r.issues[0]?.message ?? 'Invalid shortcut', issues: r.issues })
         }
@@ -206,7 +238,11 @@ export function createServer(d: {
           return send(res, 204)
         }
         if (req.method === 'POST' && (verb === 'enable' || verb === 'pause')) {
-          const b = await readJson(req)
+          const b = await json(req)
+          const rule = store.getShortcut(id)
+          if (verb === 'enable' && rule && scope?.supports && !scope.supports(rule)) {
+            throw new HttpError(409, 'Personal Testnet supports liquidation-distance rules that close 100% on G2')
+          }
           return send(res, 200, tile(store.setEnabled(id, verb === 'enable', b.version === undefined ? undefined : version(b.version))))
         }
         if (req.method === 'POST' && verb === 'test') return send(res, 200, await session.test(id))
@@ -227,7 +263,9 @@ export function createServer(d: {
       if (route === 'GET /api/history') {
         const limit = num('limit') ?? 50
         const beforeId = url.searchParams.get('beforeId') ?? undefined
-        return send(res, 200, store.history(num('before'), Number.isInteger(limit) ? Math.max(1, Math.min(limit, 200)) : 50, beforeId))
+        const before = num('before')
+        if (scope && beforeId && (!Number.isSafeInteger(before) || store.alert(beforeId)?.createdAt !== before)) throw new HttpError(404, 'Not found')
+        return send(res, 200, store.history(before, Number.isInteger(limit) ? Math.max(1, Math.min(limit, 200)) : 50, beforeId))
       }
       const history = path.match(/^\/api\/history\/([\w-]+)$/)
       if (history && req.method === 'GET') {
@@ -246,7 +284,10 @@ export function createServer(d: {
       if (route === 'GET /api/notifications') {
         d.notifier?.seen('app')
         const on = store.settings().notifications.app
-        return send(res, 200, on ? store.alertsAfter(num('after') ?? 0, undefined, url.searchParams.get('afterId') ?? undefined) : [])
+        const after = num('after') ?? 0
+        const afterId = url.searchParams.get('afterId') ?? undefined
+        if (afterId && store.alert(afterId)?.createdAt !== after) throw new HttpError(404, 'Not found')
+        return send(res, 200, on ? store.alertsAfter(after, 50, afterId) : [])
       }
       if (route === 'GET /api/settings') {
         if (d.apiKeyInfo && (!apiKey || Date.now() - apiKey.at > API_KEY_TTL_MS)) {
@@ -268,7 +309,7 @@ export function createServer(d: {
       if (route === 'PUT /api/settings') {
         let s
         try {
-          s = validateSettings(await readJson(req))
+          s = validateSettings(await json(req))
         } catch (e) {
           if (e instanceof HttpError) throw e
           throw new HttpError(400, (e as Error).message)
@@ -280,8 +321,8 @@ export function createServer(d: {
     } catch (e) {
       if (e instanceof HttpError) return send(res, e.status, { error: e.message })
       if (e instanceof StoreError) return send(res, e.code === 'not_found' ? 404 : 409, { error: e.message })
-      console.error(e)
+      if (!scope) console.error(e)
       send(res, 500, { error: 'Server error' })
     }
-  })
+  }
 }

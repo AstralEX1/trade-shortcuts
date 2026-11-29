@@ -1,6 +1,7 @@
 /** Shortcuts, the home screen (spec §5.1): your shortcuts, templates and connection status. */
 import * as api from '../api.ts'
 import type { ApiError, TemplateTile, Tile } from '../api.ts'
+import { accountLabel } from './account-label.ts'
 import { ACTION_ICON, WARN, icon } from './icons.ts'
 import { templateTitle } from './sentence.ts'
 import { app, h, isOffline, toast } from './ui.ts'
@@ -9,6 +10,13 @@ let templates: TemplateTile[] | null = null
 let offline = false
 let lastKey = ''
 
+/** Owner data is in-memory only; a new Hybrid lease must not reuse the prior user's tiles or templates. */
+export function resetHomeCache() {
+  templates = null
+  offline = false
+  lastKey = ''
+}
+
 const g2 = () => (document.getElementById('glasses')?.textContent === 'Glasses connected' ? 'G2' : 'G2 off')
 
 function statusLine(s: api.SettingsPage | null, err: unknown) {
@@ -16,7 +24,7 @@ function statusLine(s: api.SettingsPage | null, err: unknown) {
   const up = s?.bybit.status === 'Connected'
   const source = s?.bybit.source ?? ''
   const label = err ? (unauthorized ? 'Check the server token' : 'Server offline')
-    : up && (source === 'Paper' || source === 'Sandbox') ? 'Paper' : `Bybit · ${up ? (source.includes('testnet') ? 'Testnet' : 'Demo') : 'Offline'}`
+    : accountLabel(source, up)
   return h('a', { class: 'status-line', href: '#/settings', 'aria-label': `${label}${err ? '' : `, Even ${g2()}`}. Settings` },
     h('span', { class: `dot${up && !err ? ' is-on' : err ? ' is-muted' : ''}`, 'aria-hidden': 'true' }),
     label,
@@ -127,6 +135,7 @@ function useTemplate(t: TemplateTile) {
 
 /** Renders into `el`; called on route enter and every 10 s while home is shown. */
 export async function renderHome(el: HTMLElement, first: boolean) {
+  const epoch = api.sessionEpoch()
   const nav = () => h('div', { class: 'nav nav--home' },
     h('h1', { class: 'title-large' }, 'Shortcuts'),
     h('a', {
@@ -139,6 +148,7 @@ export async function renderHome(el: HTMLElement, first: boolean) {
       h('div', { class: 'grid' }, h('div', { class: 'tile is-loading' }), h('div', { class: 'tile is-loading' })))
   }
   const [tiles, tpl, settings] = await Promise.allSettled([api.listShortcuts(), templates ? Promise.resolve(templates) : api.getTemplates(), api.getAccountSettings()])
+  if (epoch !== api.sessionEpoch()) return false
   const err = tiles.status === 'rejected' ? tiles.reason : null
   offline = !!err && isOffline(err)
   if (tiles.status === 'fulfilled') app.tiles = tiles.value

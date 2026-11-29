@@ -15,15 +15,18 @@ import {
 } from '@evenrealities/even_hub_sdk'
 import type { Candle, ExecutionStatus, Proposal, ServerState } from '../../server/src/types.ts'
 import type { Command } from '../../server/src/session.ts'
-import { CARD_SETTLE_MS, keepExpired, previewText, screen, rankPositions, clampFocus, type Layout, type Outcome, type RenderedAlert, type Screen } from './view.ts'
+import { CARD_SETTLE_MS, keepExpired, previewText, screen, personalScreen, rankPositions, clampFocus, type Layout, type Outcome, type RenderedAlert, type Screen } from './view.ts'
 import * as api from './api.ts'
 import { png, svg, chartPng, titlePng, type IconName } from './icons.ts'
 import { coin } from '../../server/src/format.ts'
 import { startPhonePage } from './phone/index.ts'
 import { enableGlassesTest } from './phone/settings.ts'
-import { LIFECYCLE, createDedupe, exitStep, type Exit } from './lifecycle.ts'
+import { LIFECYCLE, createDedupe, exitStep, personalHostStep, type Exit } from './lifecycle.ts'
 import { WearTracker } from './wear.ts'
+import { createPersonalClient, personalRequest } from './personal-client.ts'
+import { mountPersonalDirectPhone, mountPersonalPhone, personalStatus } from './personal-phone.ts'
 
+const personalMode = import.meta.env.MODE === 'personal'
 const POLL_MS = 1000
 const BRIDGE_TIMEOUT_MS = 10_000
 const SETTINGS_WAIT_MS = 1500 // how long the first request waits for the bridge's storage; a plain browser has none
@@ -161,9 +164,9 @@ const LAYOUTS: Record<Layout, Box[]> = {
     HINT,
   ],
   review: [
-    { name: 'frame', x: 16, y: 16, w: 544, h: 112 },
+    { name: 'frame', x: 16, y: 16, w: 544, h: 128 },
     { name: 'ask', x: 96, y: 24, w: 456, h: 32 },
-    { name: 'terms', x: 96, y: 56, w: 456, h: 64 },
+    { name: 'terms', x: 96, y: 56, w: 456, h: 80 },
     { name: 'opt1', x: 16, y: 152, w: 544, h: 32, capture: true },
     { name: 'opt2', x: 16, y: 184, w: 544, h: 32 },
     HINT,
@@ -214,11 +217,28 @@ function focusIndex(): number {
   const i = ranked.findIndex(p => posKey(p) === focusKey)
   return i >= 0 ? i : clampFocus(focus, ranked.length)
 }
-const current = () => screen(state, {
-  offline, voice: voiceText(), pausedMin: pausedMin(), focus: focusIndex(), detail: detailOpen, needToken, hints: api.hintsOn(), now: Date.now(),
-  outcome: outcome ?? undefined, review, pick, hide, cursor,
-  quiet: !api.positionsAlwaysOn(), positionsOpen,
-})
+let personalHostVisible = true
+let personalWindowVisible = true
+let updatePersonalPhone = () => {}
+const personal = personalMode ? createPersonalClient({
+  request: personalRequest(api.DEFAULT_SERVER),
+  foreground: () => personalHostVisible && exiting === 'none' && personalWindowVisible && !document.hidden && !quit,
+  sessionChanged: session => session ? api.setOwnerSession(api.DEFAULT_SERVER, session.token) : api.clearOwnerSession(),
+  changed: () => { updatePersonalPhone(); void draw() },
+}) : null
+const current = () => {
+  if (personal) {
+    const { review, snapshot, history, busy, message, lastProposalId, monitoringPaused } = personal.state
+    const receipt = history.find(row => row.proposalId === lastProposalId)
+    return personalScreen({ review, cursor, mode: personal.state.mode, demoWritable: snapshot?.canTrade,
+      status: busy ? 'Checking Testnet…' : receipt ? personalStatus(receipt) : monitoringPaused ? 'Private monitoring paused' : message })
+  }
+  return screen(state, {
+    offline, voice: voiceText(), pausedMin: pausedMin(), focus: focusIndex(), detail: detailOpen, needToken, hints: api.hintsOn(), now: Date.now(),
+    outcome: outcome ?? undefined, review, pick, hide, cursor,
+    quiet: !api.positionsAlwaysOn(), positionsOpen,
+  })
+}
 /** A new key needs a rebuild: another layout or card, and a rebuild is the only way to set the menu. */
 const pageKey = (sc: Screen) => `${sc.layout}:${sc.key}:${pausedMin() > 0 ? 'paused' : ''}${speakOn() ? '' : ':novoice'}`
 
@@ -238,7 +258,8 @@ function reportRenderedAlert(sc: Screen, want: Record<string, string>) {
 }
 
 /** Tap then long press opens this menu (Even Hub docs, Contextual Menu). Labels stay under 16 characters, verbs first (Even Hub docs). */
-const menu = (on: Layout) => new MenuContainerProperty({
+// Each close is a card to confirm, by tap or a spoken yes, like every other trade. Nothing here sends an order.
+const menu = (on: Layout) => personal ? undefined : new MenuContainerProperty({
   menuItems: [
     ...(on === 'detail' || on === 'main' ? [new MenuItemProperty({ itemID: MENU_CLOSE, itemName: 'Close position' })] : []),
     ...(speakOn() && (on === 'main' || on === 'detail') ? [new MenuItemProperty({ itemID: MENU_SPEAK, itemName: 'Speak' })] : []),
@@ -283,7 +304,7 @@ function layout(sc: Screen, text: Record<string, string>) {
       new ImageContainerProperty({ xPosition: PNL_AT.x, yPosition: PNL_AT.y, width: PNL_AT.w, height: PNL_AT.h, containerID: PNL.id, containerName: PNL.name }),
       ...CHART.map(c => new ImageContainerProperty({ xPosition: CHART_AT.x + c.dx, yPosition: CHART_AT.y, width: CHART_SLICE, height: CHART_AT.h, containerID: c.id, containerName: c.name })),
     ] }),
-    menuObject: menu(sc.layout),
+    ...(!personal && { menuObject: menu(sc.layout) }),
   }
 }
 
@@ -344,10 +365,11 @@ let drawing = false
 let redraw = false
 async function draw() {
   const now = current()
+  if (personal && !now.choices.length && cursor.key) cursor = { key: '', at: 0 }
   $('preview').textContent = previewText(now)
   const icon = $('preview-icon')
   if (icon.dataset.icon !== now.icon) { icon.dataset.icon = now.icon; icon.innerHTML = now.icon ? svg(now.icon) : '' }
-  if (!bridge || !page || quit) return // page is set once the start-up page exists
+  if (!bridge || !page || quit || (personal && (!personalHostVisible || exiting !== 'none' || document.hidden))) return
   if (drawing) { redraw = true; return } // one pass at a time, so an older pass never overwrites a newer one
   drawing = true
   try {
@@ -646,7 +668,58 @@ async function onMenu(id?: number) {
   return draw()
 }
 
+type HubEvent = Parameters<Parameters<EvenAppBridge['onEvenHubEvent']>[0]>[0]
+
+async function onPersonalEvent(event: HubEvent) {
+  if (!personal || event.audioEvent || event.menuItemClickEvent) return
+  const types = [eventTypeOf(event.sysEvent), eventTypeOf(event.textEvent)]
+  const is = (type: OsEventTypeList) => types.includes(type)
+  const life = [...LIFECYCLE, OsEventTypeList.ABNORMAL_EXIT_EVENT].find(is)
+  if (life !== undefined) {
+    if (repeated(life, Date.now())) return
+    const step = personalHostStep(exiting, life)
+    exiting = step.next
+    personalHostVisible = step.foreground
+    quit = step.quit || (quit && !personalHostVisible)
+    if (personalHostVisible) page = '-'
+    personal.invalidate()
+    updatePersonalPhone()
+    if (personalHostVisible) await draw()
+    return
+  }
+  if (!personalHostVisible || exiting !== 'none' || !personalWindowVisible || document.hidden || quit || !wear.inUse) return
+  const sc = current()
+  if (!page || page !== pageKey(sc) || drawing || personal.state.busy || Date.now() - pageSince < CARD_SETTLE_MS) return
+  const card = personal.state.review
+  if (is(OsEventTypeList.DOUBLE_CLICK_EVENT)) {
+    if (card) return personal.choose(card, 'dismiss')
+    if (exiting !== 'none' || !bridge) return
+    exiting = 'asked'
+    personalHostVisible = false
+    personal.invalidate()
+    updatePersonalPhone()
+    const asked = await call(() => bridge!.shutDownPageContainer(1)).catch(() => false)
+    if (!asked && exiting === 'asked') {
+      exiting = 'none'
+      personalHostVisible = true
+      updatePersonalPhone()
+    }
+    return
+  }
+  if (!card || card.expiresAt <= personal.serverNow()) return
+  const swipe = is(OsEventTypeList.SCROLL_TOP_EVENT) ? 0 : is(OsEventTypeList.SCROLL_BOTTOM_EVENT) ? 1 : null
+  if (swipe !== null && Date.now() - lastSwipe >= SWIPE_GATE_MS) {
+    lastSwipe = Date.now()
+    cursor = { key: sc.key, at: swipe }
+    return draw()
+  }
+  if (is(OsEventTypeList.CLICK_EVENT) && Object.entries(boxText(sc)).every(([key, value]) => shown[key] === value)) {
+    return personal.choose(card, sc.at === 0 ? 'dismiss' : 'confirm')
+  }
+}
+
 async function onEvent(event: Parameters<Parameters<EvenAppBridge['onEvenHubEvent']>[0]>[0]) {
+  if (personal) return onPersonalEvent(event)
   wear.inUse = true // anything from the glasses means someone is using them
   if (event.audioEvent) {
     if (mic === 'starting' || mic === 'on') audio.push(event.audioEvent.audioPcm)
@@ -879,7 +952,7 @@ async function openLens(b: EvenAppBridge) {
         page = pageKey(sc)
         pageSince = Date.now()
         if (sc.icon) await sendIcon(sc.icon)
-        enableGlassesTest() // only this WebView is on the glasses; a plain browser must not send the test there
+        if (!personal) enableGlassesTest() // only this WebView is on the glasses; a plain browser must not send the test there
       }
       $('glasses').textContent = result === 0 ? 'Glasses connected' : result === null ? 'Glasses not answering' : `Glasses not connected (code ${result})`
     } while (retryLensOpen && !page && !quit && wear.inUse)
@@ -897,37 +970,70 @@ async function startGlasses() {
     ])
   } catch {
     $('glasses').textContent = 'Open in the Even app to use your glasses'
+    updatePersonalPhone()
     return
   }
   const b = bridge
   // Reads run together in one queue slot with one cap: a hung read must not keep the lens blank (~30 s on a bad hop).
   // Writes, later, each take their own slot.
   const stored = { getLocalStorage: (k: string) => b.getLocalStorage(k), setLocalStorage: (k: string, v: string) => call(() => b.setLocalStorage(k, v)) }
-  await call(() => api.loadSettings(stored)).catch(() => {}) // before the first request: the token lives here
+  if (!personal) await call(() => api.loadSettings(stored)).catch(() => {}) // before the first request: the token lives here
   settingsLoaded()
   bridge.onEvenHubEvent(e => void onEvent(e))
   bridge.onDeviceStatusChanged(async s => {
+    if (personal) {
+      if (!wear.update(s)) personal.invalidate()
+      if (wear.inUse && !page && s.connectType === 'connected') await openLens(b)
+      updatePersonalPhone()
+      return
+    }
     const was = wear.inUse
     if (!wear.update(s)) { void interruptVoice(); return }
     if (!page && s.connectType === 'connected') await openLens(b)
     if (!was) void poll()
   })
   await openLens(b)
-  api.countLaunch()
+  if (!personal) api.countLaunch()
   const status = (await call(() => b.getDeviceInfo()).catch(() => null))?.status
   if (status) {
     const inUse = wear.update(status)
-    if (!inUse) void interruptVoice()
+    if (!inUse) personal ? personal.invalidate() : void interruptVoice()
     else if (!page && status.connectType === 'connected') await openLens(b)
+    if (personal) updatePersonalPhone()
   }
 }
 
-document.addEventListener('visibilitychange', () => { if (document.hidden) void interruptVoice() })
-window.addEventListener('pagehide', () => void interruptVoice())
-startPhonePage({
-  root: $('phone'), settingsReady, onConnect: () => void poll(true),
-  onDisplayChange: () => { positionsOpen = false; detailOpen = false; void draw() },
-})
-void startGlasses()
-void poll()
-setInterval(() => void poll(), POLL_MS)
+if (import.meta.env.MODE === 'personal-direct') {
+  mountPersonalDirectPhone($('phone'))
+} else if (personal) {
+  document.addEventListener('visibilitychange', () => { if (document.hidden) personal.invalidate() })
+  window.addEventListener('pagehide', () => personal.invalidate())
+  window.addEventListener('blur', () => { personalWindowVisible = false; personal.invalidate() })
+  window.addEventListener('focus', () => { personalWindowVisible = true })
+  startPhonePage({
+    root: $('phone'), settingsReady: Promise.resolve(), onConnect: () => {}, onDisplayChange: () => {},
+    hybrid(connection, history) {
+      updatePersonalPhone = mountPersonalPhone(connection, personal,
+        () => !!page && personalHostVisible && exiting === 'none' && wear.inUse && !quit, history)
+    },
+  })
+  void startGlasses()
+  setInterval(() => {
+    if (personal.state.review && personal.state.review.expiresAt <= personal.serverNow()) personal.invalidate()
+    if (personalHostVisible && !document.hidden && !quit) void draw()
+  }, POLL_MS)
+  setInterval(() => void personal.pollAccount(), 2000)
+  setInterval(() => {
+    if (personal.state.history.some(row => !row.terminal)) void personal.checkHistory()
+  }, 5000)
+} else {
+  document.addEventListener('visibilitychange', () => { if (document.hidden) void interruptVoice() })
+  window.addEventListener('pagehide', () => void interruptVoice())
+  startPhonePage({
+    root: $('phone'), settingsReady, onConnect: () => void poll(true),
+    onDisplayChange: () => { positionsOpen = false; detailOpen = false; void draw() },
+  })
+  void startGlasses()
+  void poll()
+  setInterval(() => void poll(), POLL_MS)
+}

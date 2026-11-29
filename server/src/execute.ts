@@ -35,6 +35,17 @@ export function closeProposal(store: Store, p: Proposal, status: ProposalStatus,
   })
 }
 
+export function saveExecutionOutcome(store: Store, next: Execution) {
+  store.transaction(() => {
+    store.saveExecution(next)
+    const p = store.proposal(next.proposalId)
+    const a = p && store.alert(p.alertId)
+    if (a && store.latestProposalForAlert(a.id)?.id === next.proposalId) {
+      store.saveAlert({ ...a, status: next.receipt ? `${executionLine(next)} · ${next.receipt}` : executionLine(next) })
+    }
+  })
+}
+
 function send(ex: Exchange, t: Terms): Promise<{ orderId: string } | void> {
   switch (t.type) {
     case 'order': return ex.placeOrder({ symbol: t.symbol, side: t.side, qty: t.qty, positionIdx: t.positionIdx, reduceOnly: t.reduceOnly, orderLinkId: t.orderLinkId, stopLoss: t.stopLoss, takeProfit: t.takeProfit })
@@ -76,14 +87,7 @@ export function createExecutor(o: { ex: Exchange; store: Store; clock: () => num
     const next = { ...e, ...patch, status, message, updatedAt: clock() }
     if (e.status === 'PARTIALLY_FILLED' && next.filledQty !== e.filledQty) delete next.receipt
     if (!RESOLVED.includes(status)) lookedAt.delete(e.id)
-    store.transaction(() => {
-      store.saveExecution(next)
-      const p = store.proposal(next.proposalId)
-      const a = p && store.alert(p.alertId)
-      if (a && store.latestProposalForAlert(a.id)?.id === next.proposalId) {
-        store.saveAlert({ ...a, status: next.receipt ? `${executionLine(next)} · ${next.receipt}` : executionLine(next) })
-      }
-    })
+    saveExecutionOutcome(store, next)
     return next
   }
 

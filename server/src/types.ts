@@ -211,6 +211,7 @@ export type ProposalStatus = 'PENDING' | 'DISMISSED' | 'EXPIRED' | 'SUPERSEDED' 
 
 /** Today's lens card plus what it authorizes. Immutable once built, except its status. */
 export interface Proposal extends Card {
+  exchangeAccountId?: string
   /** The lens alert's two lines: "BTC long", and "liquidation distance 3.2%" or "Voice: protect all" */
   who: string
   why: string
@@ -243,6 +244,7 @@ export type ExecutionStatus =
   | 'APPLIED' | 'FILLED' | 'PARTIALLY_FILLED' | 'PARTIALLY_FILLED_CANCELLED' | 'REJECTED' | 'UNKNOWN' | 'SIMULATED'
 
 export interface Execution {
+  exchangeAccountId?: string
   id: string
   proposalId: string
   /** From the client's confirm: a resend with the same key gets this execution back */
@@ -254,6 +256,8 @@ export interface Execution {
   orderId?: string
   filledQty: number
   avgPrice: number
+  /** Exchange evidence that a partial fill has no remainder left working. */
+  terminal?: boolean
   createdAt: number
   updatedAt: number
   /** What a filled or applied write changed, read back from Bybit after it: "0.05 → 0.025 BTC", "stop none → 60,760" */

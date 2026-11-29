@@ -55,13 +55,13 @@ Lens frames are from the Even Hub Simulator. [27-second clip](assets/demo.mp4) �
 
 Runs in the browser. No account and no install. The [local demo](#demo) also writes the fill into phone History.
 
-## Architecture
+## Current server architecture
 
 The phone and the glasses talk to one rule server. It polls prices and positions, then checks each shortcut.
 
 <img src="assets/architecture.png" width="880" alt="Even G2 connects to the phone app over BLE. The app calls the rule server over HTTP. The server uses Bybit V5 or the demo exchange.">
 
-Exchange keys stay on the server. The app holds no funds. Bybit is Demo and Testnet only.
+The legacy adapter holds its exchange key on the server and supports Bybit Demo Trading and Testnet. The app holds no funds.
 
 ```
 app/src/
@@ -104,6 +104,26 @@ A proposal opens on the glasses with **Dismiss** selected. The server checks it 
 | Double tap | Back to the list | Dismiss the alert |
 
 With voice on, choose **Speak** and say “close” or “закрой” for the position in focus. Opening a position that still needs a size or leverage is manual. [Glasses screens](docs/glasses-shortcuts.md) · [Interface notes](docs/design.md)
+
+## Target Architecture · Hybrid Lite
+
+Trade Shortcuts is an **Even Hub Plugin**. The phone runs the plugin and interprets G2/R1 input. Trade Shortcuts Cloud watches the market and evaluates the trader’s rules. Only the trader can authorize a specific proposed action in the official plugin.
+
+**Local Testnet pilot.** Connect one Personal Testnet key, configure a liquidation-distance shortcut and review a capped BTCUSDT close on G2. Try Demo uses a shared Testnet account prepared by the operator. The browser demo uses paper positions. [Try Demo preparation](docs/judge-testing.md#hybrid-lite-testnet-rehearsal) covers one judge at a time. Physical G2/R1, installed iOS and Android, and authenticated exchange execution remain release checks. [Run the Hybrid pilot](docs/hybrid-lite-plan.md#run-the-hybrid-pilot-locally)
+
+![Hybrid Lite architecture showing G2/R1, phone-local signing, Trade Shortcuts Cloud and Bybit Testnet](assets/hybrid-lite.svg)
+
+| Experience | What the trader does | Where the credential and data go |
+| --- | --- | --- |
+| **Connect Bybit Testnet** | Enter one Testnet API key and secret. Review a proposal on G2 and confirm or dismiss it. | The phone holds the secret. Cloud receives the key identifier, short-lived signatures and private account data. The phone checks the displayed terms before signing a write. |
+| **Try Demo** | Join without credentials. Review and confirm a capped G2 close when the operator has prepared the shared position. | Cloud signs with our Testnet key. The pilot assumes one judge using our Testnet balance and positions. Each session has its own rules, proposals and History. |
+| **Browser demo today** | Open the liquidation scenario and confirm a paper close. | The exchange and display are simulated in the browser. |
+
+For testing today, use the [browser scenario](https://tradeshortcuts.xyz/sandbox/#liquidation) or the [published judge guide](https://github.com/AstralEX1/trade-shortcuts/blob/main/docs/judge-testing.md) for local QR, simulator and invitation-only Beta. The Beta channel determines the available build.
+
+The Hybrid pilot embeds the Cloud address and establishes the session automatically. Personal monitoring pauses when the phone cannot sign fresh private reads. Public prices can continue updating. History distinguishes fills, partial fills and unresolved submissions. Try Demo uses Bybit **Testnet**, a separate environment from Bybit Demo Trading.
+
+Mainnet stays blocked. A future **Hybrid Full** design can add a separate read-only credential for continuous private monitoring. Trading authority stays on the phone. [Architecture and trust boundaries](docs/hybrid-lite.md) · [Implementation plan and device checklist](docs/hybrid-lite-plan.md)
 
 ## Setup
 

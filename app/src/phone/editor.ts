@@ -36,6 +36,9 @@ let timer: ReturnType<typeof setTimeout> | undefined
 /** Marker messages already announced: a marker is read out once per new issue (spec §8). */
 let shown = new Set<string>()
 
+// A lease or server switch invalidates every in-flight editor read; old owner data must not repaint the new session.
+api.onSessionChange(() => { ready = false; generation++; seq++; clearTimeout(timer) })
+
 /** Key order does not count as a change. */
 const stable = (v: unknown) => JSON.stringify(v, (_k, x) => (x && typeof x === 'object' && !Array.isArray(x) ? Object.fromEntries(Object.entries(x).sort()) : x))
 const changed = () => stable(s.draft) !== s.base
@@ -98,8 +101,8 @@ export async function enterEditor(section: HTMLElement, param: string) {
 }
 
 /** Router hook before leaving the editor: false keeps it open (spec §7.1). */
-export async function leaveEditor(): Promise<boolean> {
-  if (ready && !s.done) {
+export async function leaveEditor(force = false): Promise<boolean> {
+  if (!force && ready && !s.done) {
     if (app.root.querySelector('.sheet:not(.is-closing), .menu:not(.is-closing), .dialog-scrim:not(.is-closing)')) return false
     const decision = leaveDecision(!s.readOnly && changed(), s.saving)
     if (decision === 'stay') return false

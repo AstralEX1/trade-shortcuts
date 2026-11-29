@@ -6,6 +6,7 @@ const RECV_WINDOW = '5000'
 const TIMEOUT_MS = 8000
 const MARGIN_MODE_TTL_MS = 60_000
 const SYMBOLS_TTL_MS = 3_600_000
+const MAX_PRIVATE_PAGES = 10
 const MAX_SYMBOL_PAGES = 10 // of 1000; a cursor that never ends must not loop forever
 const TESTNET_HOSTS = ['api-testnet.bybit.com', 'api-demo.bybit.com']
 
@@ -43,6 +44,7 @@ const RATE_LIMITED_HTTP = [403, 429]
 const RATE_LIMITED_CODE = 10006
 
 const KLINE_PATHS = { LAST: '/v5/market/kline', MARK: '/v5/market/mark-price-kline', INDEX: '/v5/market/index-price-kline' }
+const PUBLIC_GET = new Set(['/v5/market/tickers', '/v5/market/instruments-info', ...Object.values(KLINE_PATHS)])
 
 const num = (v: unknown) => Number(v) || 0
 
@@ -63,6 +65,7 @@ export const toStep = (v: number, step: string, round: (x: number) => number) =>
 export function createBybit(o: {
   key: string; secret: string; base: string
   fetch?: typeof fetch; now?: () => number; sleep?: (ms: number) => Promise<void>
+  completePrivateReads?: boolean; readOnly?: boolean
 }): Exchange {
   assertTestnet(o.base)
   const doFetch = o.fetch ?? fetch
@@ -73,6 +76,9 @@ export function createBybit(o: {
   let symbolList: { names: string[]; at: number } | null = null
 
   async function call<T>(method: 'GET' | 'POST', path: string, params: Params): Promise<T> {
+    const publicRead = method === 'GET' && PUBLIC_GET.has(path)
+    if (method === 'POST' && o.readOnly) throw rejected('Bybit writes are disabled')
+    if (!publicRead && (!o.key || !o.secret)) throw rejected('Bybit private credentials are unavailable')
     const query = method === 'GET' ? new URLSearchParams(Object.entries(params).map(([k, v]) => [k, String(v)])).toString() : ''
     // Built once: a resend carries the same orderLinkId, so Bybit cannot run it twice.
     const body = method === 'POST' ? JSON.stringify(params) : undefined
@@ -85,10 +91,12 @@ export function createBybit(o: {
         signal: AbortSignal.timeout(TIMEOUT_MS),
         headers: {
           'Content-Type': 'application/json',
-          'X-BAPI-API-KEY': o.key,
-          'X-BAPI-TIMESTAMP': ts,
-          'X-BAPI-RECV-WINDOW': RECV_WINDOW,
-          'X-BAPI-SIGN': sign(o.secret, ts + o.key + RECV_WINDOW + (body ?? query)),
+          ...(publicRead ? {} : {
+            'X-BAPI-API-KEY': o.key,
+            'X-BAPI-TIMESTAMP': ts,
+            'X-BAPI-RECV-WINDOW': RECV_WINDOW,
+            'X-BAPI-SIGN': sign(o.secret, ts + o.key + RECV_WINDOW + (body ?? query)),
+          }),
         },
       })
       const json = res.ok ? ((await res.json()) as { retCode: number; retMsg: string; result: T }) : null
@@ -104,7 +112,7 @@ export function createBybit(o: {
       if (json.retCode !== 0) {
         // The lens fits ~88 characters: a known code reads as a sentence, with the Bybit code last so a cut drops it first.
         const friendly = FRIENDLY[json.retCode]
-        const message = friendly ? `${friendly} (Bybit ${json.retCode})` : `Bybit ${json.retCode}: ${json.retMsg}`
+        const message = friendly ? `${friendly} (Bybit ${json.retCode})` : o.completePrivateReads ? `Bybit ${json.retCode}` : `Bybit ${json.retCode}: ${json.retMsg}`
         throw UNKNOWN_CODES.includes(json.retCode) ? new Error(message) : rejected(message)
       }
       return json.result
@@ -113,6 +121,26 @@ export function createBybit(o: {
 
   const list = async (path: string, params: Params) =>
     (await call<{ list: Row[] }>('GET', path, { category: 'linear', ...params })).list
+
+  async function privateList(path: string, params: Params): Promise<Row[]> {
+    const rows: Row[] = []
+    const seen = new Set<string>()
+    let cursor = ''
+    do {
+      const page = await call<{ list: Row[]; nextPageCursor?: string }>('GET', path, {
+        category: 'linear', ...params, ...(cursor && { cursor }),
+      })
+      if (!Array.isArray(page?.list) || (page.nextPageCursor !== undefined && typeof page.nextPageCursor !== 'string')) {
+        throw new Error('Incomplete Bybit page')
+      }
+      rows.push(...page.list)
+      if (!o.completePrivateReads) return rows
+      cursor = page.nextPageCursor ?? ''
+      if (cursor && (seen.has(cursor) || seen.size + 1 >= MAX_PRIVATE_PAGES)) throw new Error('Incomplete Bybit pagination')
+      seen.add(cursor)
+    } while (cursor)
+    return rows
+  }
 
   async function instrument(symbol: string): Promise<Instrument> {
     const cached = instruments.get(symbol)
@@ -137,11 +165,15 @@ export function createBybit(o: {
   return {
     async balance() {
       const [a] = (await call<{ list: Row[] }>('GET', '/v5/account/wallet-balance', { accountType: 'UNIFIED' })).list
+      if (o.completePrivateReads && ![a?.totalEquity, a?.totalAvailableBalance].every(value =>
+        typeof value === 'string' && value.trim() !== '' && Number.isFinite(Number(value)))) {
+        throw new Error('Incomplete Bybit balance')
+      }
       return { equity: num(a?.totalEquity), available: num(a?.totalAvailableBalance) }
     },
 
     async positions(): Promise<Position[]> {
-      const rows = await list('/v5/position/list', { settleCoin: 'USDT', limit: 200 })
+      const rows = await privateList('/v5/position/list', { settleCoin: 'USDT', limit: 200 })
       // Unified accounts set isolated margin account-wide; tradeMode stays 0 there.
       if (!marginMode || now() - marginMode.at > MARGIN_MODE_TTL_MS) {
         const info = await call<{ marginMode?: string }>('GET', '/v5/account/info', {})
@@ -169,7 +201,7 @@ export function createBybit(o: {
     },
 
     async openOrders(): Promise<Order[]> {
-      const rows = await list('/v5/order/realtime', { settleCoin: 'USDT', limit: 50 })
+      const rows = await privateList('/v5/order/realtime', { settleCoin: 'USDT', limit: 50 })
       return rows.map(r => ({
         orderId: String(r.orderId),
         orderLinkId: String(r.orderLinkId ?? ''),
@@ -250,7 +282,7 @@ export function createBybit(o: {
 
     async slots(symbol) {
       // Flat slots too: leverage is set per slot, and hedge mode shows as positionIdx 1 and 2.
-      const rows = await list('/v5/position/list', { symbol })
+      const rows = await privateList('/v5/position/list', { symbol })
       return rows.map(r => ({ positionIdx: Number(r.positionIdx), leverage: num(r.leverage), size: num(r.size) }))
     },
 

@@ -117,6 +117,19 @@ export function buildHistory(el: HTMLElement) {
   let cursor: Pick<AlertRecord, 'createdAt' | 'id'> | undefined
   let latest: Promise<void> | undefined
   let older: Promise<void> | undefined
+  let generation = 0
+
+  function reset() {
+    generation++
+    entries.clear()
+    groups.clear()
+    cursor = undefined
+    latest = undefined
+    older = undefined
+    list.replaceChildren()
+    message.replaceChildren()
+    end.hidden = true
+  }
 
   function upsert(alert: AlertRecord, update = true) {
     const entry = entries.get(alert.id)
@@ -145,9 +158,11 @@ export function buildHistory(el: HTMLElement) {
   function refresh(): Promise<void> {
     if (latest) return latest
     if (!entries.size && !message.childElementCount) message.textContent = 'Loading alerts…'
+    const mark = generation
     latest = (async () => {
       try {
         const page = await api.getHistory()
+        if (mark !== generation) return
         for (const alert of page) upsert(alert)
         for (const [day, group] of groups) group.title.textContent = dayLabel(day)
         if (cursor === undefined && page.length) {
@@ -174,9 +189,11 @@ export function buildHistory(el: HTMLElement) {
 
   function more() {
     if (older || cursor === undefined || end.hidden || el.hidden) return
+    const mark = generation
     older = (async () => {
       try {
         const page = await api.getHistory(cursor)
+        if (mark !== generation) return
         for (const alert of page) upsert(alert, false)
         if (page.length) cursor = page.at(-1)
         else end.hidden = true
@@ -190,11 +207,12 @@ export function buildHistory(el: HTMLElement) {
   }, { rootMargin: '120px' }).observe(end)
 
   async function openAlert(id: string, stillHere: () => boolean) {
+    const mark = generation
     let entry = entries.get(id)
     if (entry) return entry.open()
     try {
       const details = await api.getAlertDetails(id)
-      if (!stillHere()) return
+      if (!stillHere() || mark !== generation) return
       if (details.alert) entry = upsert(details.alert, false)
       else entry = entries.get(id)
       if (entry) return entry.open(details)
@@ -203,5 +221,5 @@ export function buildHistory(el: HTMLElement) {
     }
     toast('This alert couldn’t be opened.')
   }
-  return { refresh, openAlert }
+  return { refresh, openAlert, reset }
 }

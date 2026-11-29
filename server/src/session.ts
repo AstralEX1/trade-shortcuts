@@ -89,7 +89,7 @@ const asStates = (items: Condition[]): Condition[] => items.flatMap((c): Conditi
     : c.type === 'PRICE' && c.operator === 'DOWN_CROSS' ? [{ ...c, operator: 'LTE' }]
     : [c])
 
-export function createSession(ex: Exchange, store: Store, clock: () => number = Date.now, route?: Route): Session {
+export function createSession(ex: Exchange, store: Store, clock: () => number = Date.now, route?: Route, monitorOnly = false): Session {
   const startedAt = clock()
   let positions: Position[] = []
   let orders: Order[] = []
@@ -121,6 +121,7 @@ export function createSession(ex: Exchange, store: Store, clock: () => number = 
   let headSince = 0
   let error: string | null = null
   let updatedAt = 0
+  let privateComplete = false
 
   const dropShown = () => {
     while (toasts.length && clock() - headSince >= TOAST_MS) { toasts.shift(); headSince += TOAST_MS }
@@ -351,7 +352,7 @@ export function createSession(ex: Exchange, store: Store, clock: () => number = 
 
   async function tick() {
     const now = clock()
-    const rules = store.listShortcuts().filter(r => r.enabled)
+    const rules = store.listShortcuts().filter(r => r.enabled && (!monitorOnly || r.action.type === 'NOTIFY'))
     const settings = store.settings()
     let fills: Fill[]
     // A failed fills read must not blind the position rules: they still run, and the fills come next tick (deduped by id).
@@ -361,16 +362,18 @@ export function createSession(ex: Exchange, store: Store, clock: () => number = 
       // A close or partial close changes the balance: refresh it now, not in 10 s.
       const positionsKey = ps.map(p => `${p.symbol}:${p.positionIdx}:${p.size}`).sort().join()
       if (now - lastSlow >= SLOW_POLL_MS || positionsKey !== lastPositionsKey) {
-        balance = await ex.balance().catch(() => balance)
-        lastSlow = now
+        balance = await ex.balance().catch(() => monitorOnly ? null : balance)
+        lastSlow = monitorOnly && !balance ? -Infinity : now
         lastPositionsKey = positionsKey
       }
+      privateComplete = true
       positions = ps
       orders = os
       fills = fl
       error = fillsError === null ? null : errorText(fillsError)
     } catch (e) {
-      error = errorText(e) // keep the last good data, skip the rules on a partial read
+      privateComplete = false
+      error = monitorOnly ? 'Private monitoring paused · incomplete account snapshot' : errorText(e)
       gap = true // the next good sample must not make a crossing with one from before the gap
       return
     }
@@ -560,11 +563,12 @@ export function createSession(ex: Exchange, store: Store, clock: () => number = 
         onByPosition[key] = enabled.filter(r =>
           targetsOf(r, positions, orders).some(t => t.position?.symbol === p.symbol && t.position.positionIdx === p.positionIdx)).length
       }
+      const available = !monitorOnly || privateComplete && clock() - updatedAt <= STALE_MS
       return {
-        positions,
-        balance,
-        card: q[0] ?? null,
-        pending: q.length,
+        positions: available ? positions : [],
+        balance: available ? balance : null,
+        card: available ? q[0] ?? null : null,
+        pending: available ? q.length : 0,
         toast: toasts[0]?.text ?? null,
         toastAlertId: toasts[0]?.alertId,
         error: error ?? (updatedAt && clock() - updatedAt > STALE_MS ? `No fresh data for ${Math.round((clock() - updatedAt) / 1000)}s` : null),
@@ -656,8 +660,8 @@ export function createSession(ex: Exchange, store: Store, clock: () => number = 
     },
 
     pickers: () => ({
-      positions: positions.map(p => ({ ...p, epoch: epochOf(p) })),
-      orders: orders.filter(o => !isTpsl(o) && o.leavesQty > 0),
+      positions: monitorOnly && !privateComplete ? [] : positions.map(p => ({ ...p, epoch: epochOf(p) })),
+      orders: (monitorOnly && !privateComplete ? [] : orders).filter(o => !isTpsl(o) && o.leavesQty > 0),
     }),
 
     async chart(symbol) {

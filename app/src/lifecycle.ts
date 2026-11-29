@@ -15,6 +15,13 @@ export function exitStep(state: Exit, type: E): { next: Exit; act: Act } {
   return { next: state, act: 'pass' }
 }
 
+export function personalHostStep(exiting: Exit, type: E) {
+  const { next, act } = exitStep(exiting, type)
+  const foreground = next === 'none' && (act === 'show' || type === E.FOREGROUND_ENTER_EVENT)
+  return { next, foreground, quit: act === 'quit' }
+}
+
+/** The firmware sends one physical transition twice, 50 to 100 ms apart. Remembers when each type last got through. */
 export function createDedupe(windowMs = 600) {
   const last = new Map<number, number>()
   return (type: number, now: number) => {

@@ -43,3 +43,15 @@ With an invitation, accept it on the Even account signed in on your phone, then 
 In **Settings → Connection → Server**, leave the default public paper server **Address** and **Token** unchanged and blank, then tap **Connect**. Check for **Connected**, **Paper** or **Demo data** under **Account**, and **Live trading: Off** before testing. Turn **Answer alerts by voice** off for a gesture-only test. To use a private testnet server instead, enter its separate address and `APP_TOKEN`.
 
 To verify the installed app can receive and answer a card, open **Settings → Even G2 → Send test to G2** and tap **OK** on **Connection check** on the lens. The phone should show **Confirmed on G2.** For a shortcut rehearsal, open the near-liquidation **Close position** shortcut, tap its title → **Test alert**, then select **Close 50%** on the G2. The result should say **Test only · nothing was sent** on the lens and in **History**.
+
+## Hybrid Lite Testnet rehearsal
+
+Use the separately prepared **Shortcuts Hybrid** package with its approved HTTPS relay. The paper QR and the published legacy Beta above use different servers. Personal testers enter a disposable Testnet API key and secret on the phone. Try Demo guests select **Try Demo** and need no exchange credentials. Installed-device qualification is tracked in the [Hybrid implementation plan](hybrid-lite-plan.md#manual-checklist-for-the-tester).
+
+**Operator preparation.** Use the dedicated shared account in the Bybit Testnet UI. Finish the preceding guest's run and check that the last order is resolved before preparing another position. A partial fill with a live remainder or an unknown order blocks the next run. If a submission may have reached Bybit, check its order reference and wait for reconciliation. Do not retry that close or bypass the journal by switching databases.
+
+Prepare one one-way BTCUSDT position on the approved UTA 2.0 cross-margin account. The full quantity must be at most 0.01 BTC and meet the instrument's quantity step, minimum quantity and minimum notional. Allow at least 60 seconds from the previous submission. Start a fresh guest for the next judge and check that their History has no receipts from the previous guest. The account is shared, so schedule the runs one at a time. Trade Shortcuts never opens or resets a position during preparation.
+
+**Judge flow.** On the phone, select **Try Demo**, check the position size, then tap **Review close on G2**. The card starts on **Dismiss**. Swipe to the close action and tap only after checking the side and quantity. Compare the outcome, filled quantity and order reference in phone History and Bybit Testnet. Find the reference under **Order details**. Acknowledged means the exchange received the request. If the result is unknown, leave the position alone and ask the operator to reconcile it.
+
+If the account is flat, read-only or outside the supported size, ask the operator to prepare the account. Use the browser paper walkthrough above if a prepared Testnet position or paired glasses are unavailable.

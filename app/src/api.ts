@@ -3,6 +3,7 @@ import type { AlertDetails, AlertRecord, Candle, Execution, ExecutionStatus, Ord
 import type { catalog, ShortcutRule, Template } from '../../server/src/registry.ts'
 import type { EditableShortcut, Validation } from '../../server/src/validate.ts'
 import type { Command } from '../../server/src/session.ts'
+import { OWNER_API_PREFIX } from '../../shared/personal-wire.ts'
 import { createStorage } from './storage.ts'
 import { serverAddress } from './server-address.ts'
 import { tipsShown } from './view.ts'
@@ -14,6 +15,31 @@ const VOICE_TIMEOUT_MS = 20_000 // upload plus transcription
 // Dev server only: in a build DEV is false and the bundler drops the token.
 const devToken: string = import.meta.env.DEV ? import.meta.env.VITE_APP_TOKEN ?? '' : ''
 const store = createStorage(['gt.server', 'gt.token', 'gt.hints', 'gt.launches', 'gt.voice', 'gt.hiddenTemplates', 'gt.quiet'], (() => { try { return localStorage } catch { return null } })())
+type OwnerSession = { server: string; token: string }
+let ownerSession: OwnerSession | null = null
+let sessionVersion = 0
+const sessionListeners = new Set<() => void>()
+const sessionChanged = () => {
+  sessionVersion++
+  for (const listener of sessionListeners) listener()
+}
+/** The Hybrid owner bearer stays in memory; it is never stored with the legacy server settings. */
+export function setOwnerSession(server: string, token: string) {
+  if (!token) return clearOwnerSession()
+  ownerSession = { server: serverAddress(server), token }
+  sessionChanged()
+}
+export function clearOwnerSession() {
+  if (!ownerSession) return
+  ownerSession = null
+  sessionChanged()
+}
+export const hasOwnerSession = () => ownerSession !== null
+export const sessionEpoch = () => sessionVersion
+export function onSessionChange(listener: () => void) {
+  sessionListeners.add(listener)
+  return () => sessionListeners.delete(listener)
+}
 /** Call once the Even bridge is up: the settings live in its storage, not in the WebView's. */
 export const loadSettings = store.load
 
@@ -27,6 +53,7 @@ export function getSettings() {
 export function saveSettings(server: string, token: string) {
   store.set('gt.server', serverAddress(server))
   store.set('gt.token', token)
+  sessionChanged()
 }
 
 const launches = () => Number(store.get('gt.launches')) || 0
@@ -57,15 +84,21 @@ export const countLaunch = () => store.set('gt.launches', String(launches() + 1)
 export type ApiError = Error & { status?: number; body?: { error?: string; issues?: Validation['issues'] } }
 
 async function request<T>(method: string, path: string, body?: unknown, timeoutMs = TIMEOUT_MS): Promise<T> {
+  const owner = ownerSession
+  if (import.meta.env.MODE === 'personal' && !owner) throw Object.assign(new Error('Connect a Testnet account first'), { status: 401 })
   const { server, token } = getSettings()
+  const origin = owner?.server ?? serverAddress(server)
+  const target = owner ? OWNER_API_PREFIX + path.slice('/api'.length) : path
   const raw = body instanceof Uint8Array
-  const res = await fetch(serverAddress(server) + path, {
+  const res = await fetch(origin + target, {
     method,
-    headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}), 'Content-Type': raw ? 'application/octet-stream' : 'application/json' },
+    headers: { ...((owner?.token ?? token) ? { Authorization: `Bearer ${owner?.token ?? token}` } : {}), 'Content-Type': raw ? 'application/octet-stream' : 'application/json' },
     body: body === undefined ? undefined : raw ? (body as BodyInit) : JSON.stringify(body),
+    ...(owner && { credentials: 'omit', cache: 'no-store', redirect: 'error' } as const),
     signal: AbortSignal.timeout(timeoutMs),
   })
   const json = await res.json().catch(() => ({}))
+  if (owner && ownerSession !== owner) throw Object.assign(new Error('Testnet session changed'), { status: 401 })
   if (!res.ok) throw Object.assign(new Error(json.error ?? `HTTP ${res.status}`), { status: res.status, body: json })
   return json as T
 }

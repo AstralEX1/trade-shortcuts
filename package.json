@@ -5,6 +5,8 @@
   "type": "module",
   "scripts": {
     "demo": "node scripts/demo.mjs",
+    "hybrid:server": "node server/src/hybrid-main.ts",
+    "personal:server": "node server/src/personal-main.ts",
     "lint:comments": "node scripts/lint-comments.mjs",
     "server": "node --env-file-if-exists=.env server/src/main.ts",
     "dev": "vite --config app/vite.config.ts",
