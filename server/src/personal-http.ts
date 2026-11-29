@@ -10,6 +10,9 @@ import { HttpError, readBody, send } from './http.ts'
 import { createPersonalBybit, PersonalBybitError, PersonalRequestNotSent, type PersonalRequest } from './personal-bybit.ts'
 import { bestPersonalOrderEvidence, personalBalance, personalPosition, validOrderId, verifyPersonalKey } from './personal-state.ts'
 import { ownerApi } from './owner-api.ts'
+import { createEngineBroker } from './engine-broker.ts'
+import { createBybit } from './bybit.ts'
+import { validEngineRequest } from '../../shared/engine-wire.ts'
 import { evaluatePersonalRules, personalRuleMatches, personalRuleSupported, personalRuleTarget, personalRiskFacts, type PersonalRiskFacts } from './personal-rules.ts'
 import type { createStore } from './store.ts'
 import type { Execution, Proposal } from './types.ts'
@@ -51,10 +54,11 @@ export function createPersonalServer(o: {
   demoSnapshot?: () => Promise<PersonalSnapshot>
   demoSigner?: DemoSigner
   demoWritesEnabled?: () => boolean
+  personalWritesEnabled?: () => boolean
   market?: HybridMarket
   demoReader?: HybridPrivateReads
   ownerStore?: (owner: string) => ReturnType<typeof createStore>
-  relayIp?: string
+  relayIp?: string; fullEngine?: boolean
   transmit?: (request: PersonalRequest) => Promise<Response>
 }) {
   const { store, uid, clock = Date.now } = o
@@ -62,6 +66,7 @@ export function createPersonalServer(o: {
   const journal = store.openPersonalJournal(uid)
   const exchange = createPersonalBybit(o.transmit)
   const demoWritesEnabled = o.demoWritesEnabled ?? (() => true)
+  const personalWritesEnabled = o.personalWritesEnabled ?? (() => true)
   const demoPaused = () => new HttpError(409, 'Shared Testnet trading is paused')
   const reads = createHybridReads(clock)
   const loadInstrument = () => exchange({ kind: 'instruments' })
@@ -73,15 +78,16 @@ export function createPersonalServer(o: {
   const nextBalanceAt = new Map<string, number>()
   const monitorInFlight = new Set<string>()
   const personalMonitoring = !!o.market && !!o.ownerStore
+  const fullEngine = !!o.fullEngine && !!o.ownerStore
   const reviews = new Map<string, PersonalReview>()
   const fresh = new Map<string, { at: number; keyDigest: string }>()
   let budgetSince = clock()
   let admissions = 0
   const budgets = new Map<string, typeof perOwner>()
-  const perOwner = { browse: 120, monitor: 80, review: 60, reconcile: 90 }
-  const perRelay = { browse: 100, monitor: 80, review: 48, reconcile: 48 }
+  const perOwner = { browse: 180, monitor: 80, review: 60, reconcile: 90, engine: 600 }
+  const perRelay = { browse: 100, monitor: 80, review: 48, reconcile: 48, engine: 240 }
   let burstSince = clock()
-  let burst = { browse: 0, monitor: 0, review: 0, reconcile: 0 }
+  let burst = { browse: 0, monitor: 0, review: 0, reconcile: 0, engine: 0 }
   let demoRead: ReturnType<DemoSigner['read']> | undefined
   let nextDemoRead = 0
   let demoRecovery: { id: string; nextAt: number } | undefined
@@ -100,9 +106,9 @@ export function createPersonalServer(o: {
     const now = clock()
     if (now - burstSince >= 5000) {
       burstSince = now
-      burst = { browse: 0, monitor: 0, review: 0, reconcile: 0 }
+      burst = { browse: 0, monitor: 0, review: 0, reconcile: 0, engine: 0 }
     }
-    const budget = budgets.get(owner) ?? { browse: 0, monitor: 0, review: 0, reconcile: 0 }
+    const budget = budgets.get(owner) ?? { browse: 0, monitor: 0, review: 0, reconcile: 0, engine: 0 }
     budgets.set(owner, budget)
     if (budget[lane] >= perOwner[lane] || burst[lane] >= perRelay[lane]) {
       throw new HttpError(429, 'Session request budget exhausted')
@@ -218,7 +224,28 @@ export function createPersonalServer(o: {
       const privateReads = session.mode === 'demo' && o.demoReader ? reads.account(session.accountId, o.demoReader) : undefined
       const reader = privateReads && { ...privateReads, fillsSince: async (at: number) =>
         (await privateReads.fillsSince(at)).filter(fill => journal.ownsOrderReference(session.owner, fill.orderLinkId)) }
-      api = ownerApi(o.ownerStore(session.owner), clock, () => !!journal.session(digest)?.keyDigest, market, reader, session.mode === 'personal')
+      const active = () => journal.session(digest)?.keyDigest === session.keyDigest
+      const full = fullEngine && session.mode === 'personal' ? (() => {
+        const broker = createEngineBroker({ clock, active, async dispatch(job, raw, stillActive) {
+          if (!validEngineRequest(job.request)) throw bad()
+          const operation = { kind: 'engine', request: job.request } as const
+          const envelope = authorizeEnvelope(raw, operation, session.keyDigest!, job.issuedAt)
+          if (!consume([envelope])) throw changed()
+          const canSend = () => stillActive() && (job.request.method === 'GET' || personalWritesEnabled())
+          if (!canSend()) throw Object.assign(new Error('Personal Testnet trading is paused or review ended'), { name: 'ExchangeRejected' })
+          try { return await exchange(operation, envelope, job.expiresAt, canSend) }
+          catch (error) {
+            if (error instanceof PersonalRequestNotSent || error instanceof PersonalBybitError && ![10000,10014,10016,110072,110079].includes(error.code)) {
+              throw Object.assign(new Error(error.message), { name: 'ExchangeRejected' })
+            }
+            throw error
+          }
+        } })
+        const adapter = createBybit({ base: 'https://api-testnet.bybit.com', key: '', secret: '', completePrivateReads: true,
+          privateCall: (method, path, params) => broker.request({ method, path, params }), publicInstrument: market?.instrument, now: clock })
+        return { broker, exchange: { ...adapter, ...market } }
+      })() : undefined
+      api = ownerApi(o.ownerStore(full ? 'account-' + sha(session.accountId) : session.owner), clock, active, market, reader, session.mode === 'personal', full)
       owners.set(digest, api)
     }
     return api
@@ -299,6 +326,22 @@ export function createPersonalServer(o: {
           throw new HttpError(409, 'Disconnect before switching Testnet accounts')
         }
         envs.shift()
+        if (fullEngine) {
+          const account = await exchange({ kind: 'accountInfo' }, envs[0])
+          if (!isBody(account) || (account.unifiedMarginStatus !== 5 && account.unifiedMarginStatus !== 6) ||
+            !['REGULAR_MARGIN','ISOLATED_MARGIN'].includes(String(account.marginMode)) || account.isMasterTrader !== false) {
+            throw new HttpError(422, 'Use a supported UTA 2.0 Testnet account')
+          }
+          const accountId = 'testnet:' + verifiedUid
+          if (store.openExecutions().some(e => e.exchangeAccountId === accountId && !terminal(e))) throw new HttpError(409, 'Resolve the previous pilot execution before switching engines')
+          if (tickets.get(t.id) !== t || journal.session(tokenDigest)?.owner !== t.owner || clock() - at >= PERSONAL_FRESH_MS) throw changed()
+          store.transaction(() => {
+            const previous = journal.personalSigner(accountId)
+            if (previous && previous !== t.owner && t.replace) { disarm(previous); journal.revoke(previous) }
+            if (!journal.bind(t.owner, bound.generation, accountId, t.keyDigest, 'personal')) throw new HttpError(409, 'This Testnet account already has an active signer')
+          })
+          return { connection: { account: '…' + accountId.slice(-4), observedAt: at, position: null, fullEngine: true } satisfies PersonalSnapshot }
+        }
       }
       const active = monitorAccount ? () => tickets.get(t.id) === t && journal.session(tokenDigest)?.keyDigest === t.keyDigest : undefined
       const walletRead = wantsBalance
@@ -463,13 +506,14 @@ export function createPersonalServer(o: {
     if (!check || !review || check.keyDigest !== keyDigest || (review.rule && !liveRule(review, tokenDigest))) throw changed()
     const deadline = Math.min(check.at + PERSONAL_FRESH_MS, review.expiresAt)
     if (deadline <= clock()) throw changed()
+    if (!personalWritesEnabled()) throw new HttpError(409, 'Personal Testnet trading is paused')
     const env = authorizeEnvelope(raw, operation, keyDigest, check.at)
     const submitting = store.transaction(() => {
       if (!consume([env])) throw changed()
       return save(e, { status: 'SUBMITTING' })
     })
     fresh.delete(p.id)
-    return dispatch(p, submitting, () => exchange(operation, env, deadline, () => journal.session(tokenDigest)?.keyDigest === keyDigest && (!review.rule || !!liveRule(review, tokenDigest))))
+    return dispatch(p, submitting, () => exchange(operation, env, deadline, () => personalWritesEnabled() && journal.session(tokenDigest)?.keyDigest === keyDigest && (!review.rule || !!liveRule(review, tokenDigest))))
   }
 
   function disarm(owner: string) {
@@ -512,12 +556,12 @@ export function createPersonalServer(o: {
       }
       if ('owner' in lease && typeof lease.owner === 'string') disarm(lease.owner)
       return { token, resumeToken, mode: lease.mode, generation: lease.generation, expiresAt: lease.expiresAt,
-        ...(o.relayIp && { relayIp: o.relayIp }) }
+        ...(o.relayIp && { relayIp: o.relayIp }), ...(fullEngine && lease.mode === 'personal' && { fullEngine: true }) }
     }
     const session = journal.session(tokenDigest)
     if (!session) throw missing()
     const { owner, keyDigest } = session
-    if (route !== 'POST read' && route !== 'POST disconnect' && route !== 'POST abort') {
+    if (route !== 'POST read' && route !== 'POST disconnect' && route !== 'POST abort' && route !== 'POST engine-work' && route !== 'POST engine-reply') {
       if (route === 'GET history' || route === 'POST demo-reconcile' || route === 'POST reconcile-ticket' || route === 'POST recover-ticket') {
         charge(owner, 'reconcile')
       } else charge(owner, route === 'POST monitor-ticket' || route === 'POST demo' ? 'monitor' : 'review')
@@ -604,7 +648,7 @@ export function createPersonalServer(o: {
         fields(body, 'apiKey', ...(Object.hasOwn(body, 'replace') ? ['replace'] : []))
         if (Object.hasOwn(body, 'replace') && (body.replace !== true || uid !== undefined)) throw bad()
         if (keyDigest || typeof body.apiKey !== 'string' || !PERSONAL_KEY_ID.test(body.apiKey)) throw bad()
-        return issue({ owner, replace: body.replace === true, keyDigest: sha(body.apiKey), operations: [{ kind: 'keyInfo' }, ...positionOps], purpose: 'connect' })
+        return issue({ owner, replace: body.replace === true, keyDigest: sha(body.apiKey), operations: fullEngine ? [{ kind: 'keyInfo' }, { kind: 'accountInfo' }] : [{ kind: 'keyInfo' }, ...positionOps], purpose: 'connect' })
       case 'POST read': {
         fields(body, 'ticket', 'envelopes')
         const t = boundedId(body.ticket) && tickets.get(body.ticket)
@@ -614,6 +658,22 @@ export function createPersonalServer(o: {
       }
     }
     if (!keyDigest) throw missing()
+    if (fullEngine && (route === 'POST engine-work' || route === 'POST engine-reply')) {
+      charge(owner, 'engine')
+      const broker = ownerRuntime(tokenDigest).broker
+      if (!broker) throw missing()
+      if (route === 'POST engine-work') { fields(body); return { jobs: broker.take(), observedAt: clock() } }
+      fields(body, 'replies')
+      if (!Array.isArray(body.replies) || body.replies.length < 1 || body.replies.length > 8) throw bad()
+      await Promise.all(body.replies.map(async item => {
+        if (!isBody(item)) throw bad()
+        fields(item, 'id', 'envelope')
+        if (!boundedId(item.id)) throw bad()
+        await broker.reply(item.id, item.envelope)
+      }))
+      return {}
+    }
+    if (fullEngine && ['POST monitor-ticket','POST review-ticket','POST reserve','POST submit','POST reconcile-ticket','POST recover-ticket'].includes(route)) throw missing()
     switch (route) {
       case 'POST monitor-ticket': {
         const withBalanceRequested = body.balance === true
@@ -693,9 +753,12 @@ export function createPersonalServer(o: {
       const route = req.method + ' ' + path.slice(PERSONAL_PREFIX.length)
       const token = req.headers.authorization?.match(/^Bearer (.+)$/)?.[1]
       if (route !== 'POST session' && (!token || !isToken.test(token))) throw missing()
-      for (const [digest, runtime] of owners) {
-        if (!journal.session(digest)) { runtime.close(); owners.delete(digest) }
-      }
+      await Promise.all([...owners].map(async ([digest,runtime]) => {
+        if (!journal.session(digest)) {
+          await runtime.close()
+          if (owners.get(digest)===runtime) owners.delete(digest)
+        }
+      }))
       if (ownerPath) {
         const digest = sha(token!)
         const session = journal.session(digest)

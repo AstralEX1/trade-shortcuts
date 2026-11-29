@@ -1,3 +1,5 @@
+import { engineWrites, sameEngineWrite, validEngineRequest, type EngineJob, type EngineRequest } from '../../shared/engine-wire.ts'
+import type { Proposal } from '../../server/src/types.ts'
 import {
   PERSONAL_BALANCE_INTERVAL_MS, PERSONAL_FRESH_MS, PERSONAL_KEY_ID, PERSONAL_ORDER_REF, PERSONAL_PREFIX, PERSONAL_REVIEW_MS, PERSONAL_SYMBOL, PERSONAL_WINDOW_MS,
   personalClose, samePersonalPosition, validPersonalReview, validPositionSnapshot,
@@ -7,10 +9,10 @@ import { importPersonalKey, signPersonal } from './personal-signer.ts'
 
 const positionOps = [{ kind: 'accountInfo' }, { kind: 'positions', symbol: PERSONAL_SYMBOL }] as const
 type Request = (route: string, token: string, body?: object) => Promise<unknown>
-type LeaseReply = Partial<HybridLease> & Pick<HybridLease, 'token'> & { relayIp?: string }
+type LeaseReply = Partial<HybridLease> & Pick<HybridLease, 'token'> & { relayIp?: string; fullEngine?: boolean }
 type Connection = {
   key: CryptoKey | null; apiKey: string | null; token: string; resumeToken: string
-  mode: HybridMode; relayIp: string
+  mode: HybridMode; relayIp: string; fullEngine: boolean
 }
 type Reservation = Partial<PersonalTicket> & { receipt: PersonalReceipt }
 class RelayError extends Error {
@@ -43,6 +45,8 @@ export function createPersonalClient(o: {
   let generation = 0
   let inFlight = false
   let monitoring = false
+  let servicingEngine = false
+  let grant: { id: string; writes: EngineRequest[]; next: number; mark: number; expiresAt: number } | null = null
   let offset = 0
   let lastSignedAt = 0
   const state = {
@@ -136,7 +140,7 @@ export function createPersonalClient(o: {
     if (actual !== mode || typeof raw.token !== 'string' || !raw.token) throw new Error()
     return {
       key: null, apiKey: null, token: raw.token, resumeToken: typeof raw.resumeToken === 'string' ? raw.resumeToken : '',
-      mode, relayIp: typeof raw.relayIp === 'string' ? raw.relayIp : '',
+      mode, fullEngine: raw.fullEngine === true && mode === 'personal', relayIp: typeof raw.relayIp === 'string' ? raw.relayIp : '',
     }
   }
 
@@ -172,6 +176,46 @@ export function createPersonalClient(o: {
   return {
     state,
     serverNow,
+    async serviceEngine() {
+      const c = connection
+      if (!c?.fullEngine || !c.key || !o.foreground() || servicingEngine) return
+      servicingEngine = true
+      const mark = generation
+      const active = () => connection === c && foreground(mark)
+      try {
+        const { jobs } = await call<{ jobs: EngineJob[] }>('engine-work', c.token, {})
+        if (!active() || !Array.isArray(jobs) || jobs.length > 8) return
+        const replies: {id:string; envelope:Awaited<ReturnType<typeof envelope>>; allowed:()=>boolean}[] = []
+        for (const job of jobs) {
+          if (!active() || !job || !/^[a-f0-9-]{36}$/.test(job.id) || !validEngineRequest(job.request) ||
+            !Number.isSafeInteger(job.issuedAt) || !Number.isSafeInteger(job.expiresAt) || job.issuedAt > serverNow() + 500 || job.expiresAt <= serverNow()) continue
+          let allowed = active
+          if (job.request.method === 'POST') {
+            const g = grant
+            const expected = g?.writes[g.next]
+            if (!g || g.mark !== mark || g.id !== job.proposalId || !expected || g.expiresAt <= serverNow() || !sameEngineWrite(expected, job.request)) continue
+            g.next++
+            allowed = () => active() && grant === g && g.expiresAt > serverNow()
+          } else if (job.proposalId !== undefined) continue
+          const signed = await envelope(c, {kind:'engine',request:job.request})
+          if (!allowed() || job.expiresAt <= serverNow()) continue
+          replies.push({id:job.id,envelope:signed,allowed})
+        }
+        const authorized = replies.filter(r=>r.allowed()).map(({id,envelope})=>({id,envelope}))
+        if (active() && authorized.length) await call('engine-reply',c.token,{replies:authorized})
+      } catch(error) {
+        if (error instanceof RelayError && error.status === 404) endSession(c)
+      } finally { servicingEngine = false }
+    },
+    async confirmEngine<T>(card: Proposal, run: () => Promise<T>): Promise<T> {
+      const c = connection
+      if (!c?.fullEngine || !c.key || !o.foreground() || grant || card.picks || card.status !== 'PENDING' || card.expiresAt <= serverNow()) throw new Error('Review unavailable')
+      const writes = engineWrites(card)
+      if (writes.some(r=>!validEngineRequest(r))) throw new Error('Invalid reviewed terms')
+      const current = {id:card.id,writes,next:0,mark:generation,expiresAt:Math.min(card.expiresAt,serverNow()+12_000)}
+      grant = current
+      try { return await run() } finally { if(grant === current) grant = null }
+    },
     async connect(apiKey: string, secret: string, replace = false) {
       const resumed = connection?.mode === 'personal' && !connection.key ? connection : null
       if ((connection && !resumed) || !attempt()) return
@@ -191,13 +235,13 @@ export function createPersonalClient(o: {
         c = { ...c, key, apiKey }
         const slot = await challenge<PersonalTicket>('connect-ticket', c.token, { apiKey, ...(replace && { replace: true }) })
         if (!foreground(mark)) throw new Error()
-        const { connection: snapshot } = await read<{ connection: PersonalSnapshot }>(c, slot, [{ kind: 'keyInfo' }, ...positionOps])
-        if (!foreground(mark) || !fresh(snapshot) || !validSnapshot(snapshot, 'personal')) throw new Error()
+        const { connection: snapshot } = await read<{ connection: PersonalSnapshot }>(c, slot, c.fullEngine ? [{ kind: 'keyInfo' }, { kind: 'accountInfo' }] : [{ kind: 'keyInfo' }, ...positionOps])
+        if (!foreground(mark) || !fresh(snapshot) || !validSnapshot(snapshot, 'personal') || (snapshot.fullEngine === true) !== c.fullEngine) throw new Error()
         connection = c
         publishSession(c)
         update({ mode: 'personal', relayIp: c.relayIp, replaceNeeded: false, monitoringPaused: false,
-          snapshot, balance: null, message: snapshot.position ? 'Testnet connected' : 'Testnet connected · no BTCUSDT position' })
-        await refreshHistory(c).catch(() => {})
+          snapshot, balance: null, message: c.fullEngine || snapshot.position ? 'Testnet connected' : 'Testnet connected · no BTCUSDT position' })
+        if (!c.fullEngine) await refreshHistory(c).catch(() => {})
       } catch (error) {
         if (!resumed && token) await call('disconnect', token, {}).catch(() => {})
         const occupied = error instanceof RelayError && error.status === 409 && error.message.includes('active signer')
@@ -270,6 +314,7 @@ export function createPersonalClient(o: {
     },
     async pollAccount() {
       const c = connection
+      if (c?.fullEngine) return
       const before = state.snapshot
       if (!c || !o.foreground()) return
       if (before && !fresh(before)) pauseMonitoring()
@@ -320,6 +365,7 @@ export function createPersonalClient(o: {
     },
     async requestReview() {
       const c = connection
+      if (c?.fullEngine) return
       if (!c || !o.foreground()) return
       if (c.mode === 'demo' && !state.snapshot?.canTrade) {
         update({ message: 'The shared Testnet account is read-only.' })
@@ -351,6 +397,7 @@ export function createPersonalClient(o: {
       }
     },
     invalidate() {
+      grant = null
       generation++
       if (state.review) update({ review: null, message: 'Review ended. Open a new review.' })
       pauseMonitoring()
@@ -405,6 +452,7 @@ export function createPersonalClient(o: {
     },
     async checkHistory() {
       const c = connection
+      if (c?.fullEngine) return
       if (!c || inFlight || !o.foreground()) return
       inFlight = true
       const mark = generation
@@ -435,6 +483,7 @@ export function createPersonalClient(o: {
       }
     },
     async disconnect() {
+      grant = null
       generation++
       const c = connection
       connection = null

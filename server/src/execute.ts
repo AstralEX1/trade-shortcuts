@@ -57,14 +57,14 @@ function send(ex: Exchange, t: Terms): Promise<{ orderId: string } | void> {
   }
 }
 
-export function createExecutor(o: { ex: Exchange; store: Store; clock: () => number; revalidate: Revalidate }) {
+export function createExecutor(o: { ex: Exchange; store: Store; clock: () => number; revalidate: Revalidate; confirmCancellation?: boolean }) {
   const { ex, store, clock } = o
   const lanes = new Map<string, Promise<unknown>>()
   /** Only reconciliation can clear an unknown result, including after restart. */
   const lookedAt = new Map<string, { at: number; misses: number }>()
   // An unknown add margin has no id to look up, so it settles only when the position closes; it must not trap a Close.
   const blocking = (lane: string, self: string, next: Terms) =>
-    store.openExecutions().some(x => x.id !== self && x.status === 'UNKNOWN' && laneOf(x.terms) === lane
+    store.openExecutions().some(x => x.id !== self && (x.status === 'UNKNOWN' || o.confirmCancellation && x.status === 'ACKNOWLEDGED' && x.terms.type === 'cancel') && laneOf(x.terms) === lane
       && (x.terms.type !== 'addMargin' || next.type === 'addMargin'))
 
   /** Bybit's order, null when it has none, undefined when not due or the read failed. */
@@ -132,7 +132,7 @@ export function createExecutor(o: { ex: Exchange; store: Store; clock: () => num
     e = save(e, 'SUBMITTING') // intent is on disk before the request leaves
     try {
       const r = await send(ex, p.terms)
-      return save(e, p.terms.type === 'order' ? 'ACKNOWLEDGED' : 'APPLIED', '', r ? { orderId: r.orderId } : {})
+      return save(e, p.terms.type === 'order' || o.confirmCancellation && p.terms.type === 'cancel' ? 'ACKNOWLEDGED' : 'APPLIED', '', r ? { orderId: r.orderId } : {})
     } catch (err) {
       if ((err as Error).name === 'ExchangeRejected') return save(e, 'REJECTED', errorText(err))
       // 10000/10016, a timeout or a 5xx: it may have gone through, so no retry and nothing else on this lane until reconciled
@@ -203,7 +203,7 @@ export function createExecutor(o: { ex: Exchange; store: Store; clock: () => num
           } else if (filledQty > 0) {
             if (e.status !== 'PARTIALLY_FILLED' || filledQty !== e.filledQty || avgPrice !== e.avgPrice) save(e, 'PARTIALLY_FILLED', '', patch)
           } else if (e.status === 'UNKNOWN') save(e, 'ACKNOWLEDGED', '', patch)
-        } else if (e.status !== 'UNKNOWN') {
+        } else if (e.status !== 'UNKNOWN' && !(o.confirmCancellation && t.type === 'cancel' && e.status === 'ACKNOWLEDGED')) {
           continue
         } else if (t.type === 'setStop' || t.type === 'setTakeProfit') {
           const p = positions.find(p => p.symbol === t.symbol && p.positionIdx === t.positionIdx)
@@ -211,11 +211,17 @@ export function createExecutor(o: { ex: Exchange; store: Store; clock: () => num
           if (level === t.price) save(e, 'APPLIED')
           else if (settled) save(e, 'REJECTED', p ? `not applied, Bybit shows ${level ? price(level) : 'none'}` : 'position closed')
         } else if (t.type === 'cancel') {
-          const o = settled ? await lookUp(e, { orderId: t.orderId }) : undefined
-          if (o === null && miss(e)) save(e, 'REJECTED', 'order not found on Bybit')
-          if (!o) continue
-          if (o.status === 'Cancelled' || o.status === 'PartiallyFilledCanceled' || o.status === 'Deactivated') save(e, 'APPLIED')
-          else if (o.status === 'Filled' || o.status === 'Rejected') save(e, 'REJECTED', `order ${o.status.toLowerCase()} before the cancel`)
+          const found = settled || o.confirmCancellation ? await lookUp(e, { orderId: t.orderId }) : undefined
+          if (o.confirmCancellation) {
+            if (found?.orderId === t.orderId && ['Cancelled', 'PartiallyFilledCanceled', 'Deactivated'].includes(found.status)) save(e, 'APPLIED')
+            else if (found?.orderId === t.orderId && ['Filled', 'Rejected'].includes(found.status)) save(e, 'REJECTED', `order ${found.status.toLowerCase()} before the cancel`)
+            else if (settled && e.status === 'ACKNOWLEDGED') save(e, 'UNKNOWN', 'Cancellation not yet verified on Bybit')
+            continue
+          }
+          if (found === null && miss(e)) save(e, 'REJECTED', 'order not found on Bybit')
+          if (!found) continue
+          if (found.status === 'Cancelled' || found.status === 'PartiallyFilledCanceled' || found.status === 'Deactivated') save(e, 'APPLIED')
+          else if (found.status === 'Filled' || found.status === 'Rejected') save(e, 'REJECTED', `order ${found.status.toLowerCase()} before the cancel`)
           else save(e, 'REJECTED', 'order is still open on Bybit')
         } else if (t.type !== 'notify' && !positions.some(p => p.symbol === t.symbol && p.positionIdx === t.positionIdx)) {
           save(e, 'REJECTED', 'position closed, result unknown')

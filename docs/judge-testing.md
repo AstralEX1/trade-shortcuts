@@ -69,7 +69,7 @@ npm run hybrid:server
 npm run dev -- --mode personal --host 127.0.0.1
 ```
 
-Use the local phone page to connect a disposable Bybit Testnet key pair. The Personal secret stays in phone memory; a cold launch may require entering it again. Monitoring pauses without fresh signed account data. The current Hybrid rule/close path supports BTCUSDT, UTA 2.0 cross-margin, one-way positions, percentage reduce-only close on positions up to 0.01 BTC. Other paper-demo actions are not yet qualified in Hybrid. Never enter Mainnet credentials.
+Use the local phone page to connect a disposable Bybit Testnet key pair. The Personal secret stays in phone memory; a cold launch may require entering it again. Monitoring pauses without fresh signed account data. Personal exposes the full existing 13-condition, 10-action, 12-template engine for USDT linear derivatives in supported UTA 2.0 cross/isolated accounts. The fixture suite exercises each condition and action through the signed HTTP transport. Voice transcription remains disabled in Hybrid; use G2 gestures and the contextual menu. Actual exchange behavior and installed-device behavior still require independent qualification. The bounded BTCUSDT close limit applies to Try Demo, not Personal. Never enter Mainnet credentials.
 
 For an approved installed trial, the maintainer must first provide a reachable HTTPS relay and the exact private package:
 
@@ -79,7 +79,7 @@ npm run pack -- --hybrid https://your-approved-relay.example /tmp/trade-shortcut
 
 The URL is a placeholder; this command alone does not establish a real exchange connection.
 
-The relay is a single private Node process on loopback port 8789 by default. The operator provides the dedicated Testnet Demo credentials and fixed egress IP via protected server environment variables. Keep the SQLite journal and owner databases under `server/data/hybrid-v2/` restricted and backed up together. Do not reuse the public paper API or journal. Terminate TLS at the approved relay; exclude credentials and signatures from logs. Start with `HYBRID_DEMO_TRADING=paused`; this pauses Demo writes, not Personal writes. Never start a second writer for the same account. Resolve uncertain orders before restoring or rolling back a journal.
+The relay is a single private Node process on loopback port 8789 by default. The operator provides the dedicated Testnet Demo credentials and fixed egress IP via protected server environment variables. Keep the SQLite journal and owner databases under `server/data/hybrid-v2/` restricted and backed up together. Do not reuse the public paper API or journal. Terminate TLS at the approved relay; exclude credentials and signatures from logs. Start with `HYBRID_DEMO_TRADING=paused HYBRID_PERSONAL_TRADING=paused` when qualifying the relay. Both flags accept `enabled` or `paused`. On Unix, `SIGUSR2` pauses both trading modes without interrupting read/reconciliation; a deliberate restart with the flags set to `enabled` is required to re-enable writes. A request already transmitted may still execute. Never start a second writer for the same account. Resolve uncertain orders before restoring or rolling back a journal.
 
 ## Verify the software
 

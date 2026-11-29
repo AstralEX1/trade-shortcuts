@@ -473,7 +473,7 @@ function told(o: Outcome): [IconName, string, string?] {
   const coinName = coin(t.symbol)
   switch (e.status) {
     case 'AUTHORIZED': case 'VALIDATING': case 'SUBMITTING': return ['clock', 'Sent']
-    case 'ACKNOWLEDGED': return ['clock', 'Sent · waiting for the fill']
+    case 'ACKNOWLEDGED': return ['clock', t.type === 'cancel' ? 'Sent · verifying cancellation' : 'Sent · waiting for the fill']
     case 'FILLED': return ['check', `${t.type === 'order' && t.reduceOnly ? 'Closed' : 'Filled'} ${e.filledQty} ${coinName} · avg ${price(e.avgPrice)}`, 'OK']
     case 'PARTIALLY_FILLED': return ['half', `Partly filled · ${e.filledQty} of ${t.type === 'order' ? t.qty : '?'} ${coinName}`, 'OK']
     case 'PARTIALLY_FILLED_CANCELLED': return ['half', `Filled ${e.filledQty} of ${t.type === 'order' ? t.qty : '?'} ${coinName}${e.avgPrice > 0 ? ` · avg ${price(e.avgPrice)}` : ''}`, 'OK']

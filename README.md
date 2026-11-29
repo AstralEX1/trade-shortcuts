@@ -45,15 +45,15 @@ Screens from the existing phone and Even Hub paper-simulator experience. [Demo c
 
 ![Trade Shortcuts Hybrid Lite architecture: Even G2, phone-local signing, Cloud rule engine and Bybit Testnet](assets/hybrid-lite.svg)
 
-The implemented Hybrid Testnet pilot keeps the Personal API secret on the phone. Cloud processes account and market data, evaluates rules, relays signed requests and records execution evidence. Every trade requires explicit confirmation; Demo uses a separate operator-owned Testnet key. The paper browser demo is isolated and simulated.
+Hybrid Testnet keeps the Personal API secret on the phone. Cloud processes account and market data, evaluates rules, relays signed requests and records execution evidence. Every trade requires explicit confirmation; Demo uses a separate operator-owned Testnet key. The paper browser demo is isolated and simulated.
 
 | Mode | Availability |
 | --- | --- |
 | Browser / local paper demo | Full paper walkthrough; no exchange writes |
-| Personal Testnet | BTCUSDT liquidation-distance and profit/loss rules, percentage reduce-only close (position up to 0.01 BTC), UTA 2.0 cross, one-way |
+| Personal Testnet | Original 13 conditions, 10 actions and 12 templates; USDT linear derivatives, UTA 2.0 cross/isolated; local signing |
 | Try Demo | Shared operator-prepared Testnet position, separate guest history |
 
-Hybrid currently supports the bounded close path, not all paper-demo actions. A private HTTPS relay and installed package are required for an authenticated trial. Physical G2/R1, installed iOS/Android and authenticated Hybrid execution remain unverified. Mainnet is disabled. [Hybrid testing instructions](docs/judge-testing.md#hybrid-lite-testnet-rehearsal-private-pilot).
+Personal uses the original rule engine, editor, proposal review and History. Demo remains a bounded shared-account close trial. Monitoring requires a foreground signer; voice transcription is not enabled in Hybrid. A private HTTPS relay and installed package are required for an authenticated trial. Automated fixture tests do not qualify physical G2/R1, installed iOS/Android or authenticated live Testnet execution. Mainnet is disabled. [Hybrid testing instructions](docs/judge-testing.md#hybrid-lite-testnet-rehearsal-private-pilot).
 
 ## Stack
 

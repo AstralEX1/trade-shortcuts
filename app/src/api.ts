@@ -109,12 +109,12 @@ const glassesClient = Array.from(crypto.getRandomValues(new Uint8Array(16)), b =
 const glassesTestPath = `/api/glasses-test/${glassesClient}`
 type Reply = { ok: boolean; message: string }
 
-export const getState = (lensOpen = false) => request<ServerState>('GET', lensOpen ? `/api/state?client=lens&device=${glassesClient}` : '/api/state')
+export const getState = (lensOpen = false) => request<ServerState>('GET', lensOpen ? `/api/state?client=lens&device=${glassesClient}` : '/api/state', undefined, ownerSession ? 15000 : TIMEOUT_MS)
 export const startGlassesTest = () => request<{ id: string; remainingMs: number }>('POST', glassesTestPath, {})
 export const getGlassesTest = (testId: string) => request<{ acknowledged: boolean }>('GET', `${glassesTestPath}/${id(testId)}`)
 export const acknowledgeGlassesTest = (testId: string) => request<{ acknowledged: boolean }>('POST', `${glassesTestPath}/${id(testId)}`, {})
 export const confirm = (proposalId: string, idempotencyKey: string) =>
-  request<Reply & { executionId?: string; status?: ExecutionStatus }>('POST', `/api/proposals/${id(proposalId)}/confirm`, { idempotencyKey })
+  request<Reply & { executionId?: string; status?: ExecutionStatus }>('POST', `/api/proposals/${id(proposalId)}/confirm`, { idempotencyKey }, ownerSession ? 15000 : TIMEOUT_MS)
 export const dismiss = (proposalId: string, by: 'glasses' | 'app' = 'glasses') => request<Reply>('POST', `/api/proposals/${id(proposalId)}/dismiss`, { by })
 /** Until the lens moves to confirm/dismiss: a tap on the card's action, or on its safe choice. One key per card. */
 /** Open on the lens: the size and leverage from the card's picks; the reply names the proposal Review shows. */

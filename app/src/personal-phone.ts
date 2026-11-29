@@ -93,21 +93,23 @@ export function mountPersonalPhone(root: HTMLElement, client: ReturnType<typeof 
     refresh.disabled = !snapshot || busy
     reconnect.hidden = !snapshot
     reconnect.disabled = busy
-    review.hidden = !snapshot || (mode === 'demo' && !snapshot.canTrade)
+    const full = snapshot?.fullEngine === true
+    review.hidden = full || !snapshot || (mode === 'demo' && !snapshot.canTrade)
+    executionPanel.hidden = full
     const outsideLimit = !!snapshot?.position && !validPersonalPosition(snapshot.position)
     review.disabled = busy || !snapshot?.position || outsideLimit || !glassesReady()
     review.title = outsideLimit ? 'Position is outside the pilot close limits' : ''
     disconnect.disabled = busy
-    recovery.hidden = mode !== 'personal' || !snapshot
+    recovery.hidden = full || mode !== 'personal' || !snapshot
     recover.disabled = busy
     recoveryRef.disabled = busy
     message.textContent = text
     account.textContent = snapshot ? [
-      mode === 'demo' ? 'Shared Testnet account' : 'Testnet ' + snapshot.account, snapshot.position ? `${snapshot.position.symbol} ${snapshot.position.side === 'Buy' ? 'long' : 'short'} · ${snapshot.position.qty} BTC` : monitoringPaused ? 'Private monitoring paused' : mode === 'demo' ? 'Demo close unavailable · no open BTCUSDT position' : 'No open BTCUSDT position',
+      mode === 'demo' ? 'Shared Testnet account' : 'Testnet ' + snapshot.account, full ? 'Full shortcut engine' : snapshot.position ? `${snapshot.position.symbol} ${snapshot.position.side === 'Buy' ? 'long' : 'short'} · ${snapshot.position.qty} BTC` : monitoringPaused ? 'Private monitoring paused' : mode === 'demo' ? 'Demo close unavailable · no open BTCUSDT position' : 'No open BTCUSDT position',
       balance ? 'Available ' + balance.available.toLocaleString(undefined, { style: 'currency', currency: 'USD' }) : '',
-      'Position read at ' + new Date(snapshot.observedAt).toLocaleTimeString(),
+      !full && 'Position read at ' + new Date(snapshot.observedAt).toLocaleTimeString(),
     ].filter(Boolean).join(' · ') : ''
-    guidance.textContent = outsideLimit ? 'Position is outside the pilot close limits.' : mode === 'personal'
+    guidance.textContent = full ? 'Create shortcuts on the phone and confirm trades on G2.' : outsideLimit ? 'Position is outside the pilot close limits.' : mode === 'personal'
       ? 'Shortcuts support liquidation distance and profit/loss → percentage close on G2.' : relayIp ? `Use relay IP for the Testnet key allowlist: ${relayIp}` : ''
     clock.textContent = clockOffsetMs === null ? '' : `Relay clock offset estimate ${clockOffsetMs} ms`
     if (shownHistory !== rows) {

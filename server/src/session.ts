@@ -89,7 +89,7 @@ const asStates = (items: Condition[]): Condition[] => items.flatMap((c): Conditi
     : c.type === 'PRICE' && c.operator === 'DOWN_CROSS' ? [{ ...c, operator: 'LTE' }]
     : [c])
 
-export function createSession(ex: Exchange, store: Store, clock: () => number = Date.now, route?: Route, monitorOnly = false): Session {
+export function createSession(ex: Exchange, store: Store, clock: () => number = Date.now, route?: Route, monitorOnly = false, requireFresh = false): Session {
   const startedAt = clock()
   let positions: Position[] = []
   let orders: Order[] = []
@@ -329,11 +329,11 @@ export function createSession(ex: Exchange, store: Store, clock: () => number = 
   }
 
   const executor = createExecutor({
-    ex, store, clock,
+    ex, store, clock, confirmCancellation: requireFresh,
     async revalidate(p) {
       if (p.terms.type === 'notify') return { ok: false, message: 'Nothing to send' }
       // fresh reads, not the last poll (§9 step 2): the price too, so a level or a distance is checked as it is at the tap
-      const [ps, os, bal, tk] = await Promise.all([ex.positions(), ex.openOrders(), ex.balance(), ex.ticker(p.terms.symbol)])
+      const [ps, os, bal, tk] = await Promise.all([ex.positions(), ex.openOrders(), requireFresh ? ex.balance().catch(() => null) : ex.balance(), ex.ticker(p.terms.symbol)])
       const c = await check(p, { positions: ps, orders: os, balance: bal, tickers: { [p.terms.symbol]: tk } })
       if (!c.ok) return { ok: false, message: c.reason }
       const pass = { ok: true as const, openLeverage: opens(c.rule.action) && p.terms.type === 'order' ? p.terms.leverage : undefined }
@@ -362,7 +362,7 @@ export function createSession(ex: Exchange, store: Store, clock: () => number = 
       // A close or partial close changes the balance: refresh it now, not in 10 s.
       const positionsKey = ps.map(p => `${p.symbol}:${p.positionIdx}:${p.size}`).sort().join()
       if (now - lastSlow >= SLOW_POLL_MS || positionsKey !== lastPositionsKey) {
-        balance = await ex.balance().catch(() => monitorOnly ? null : balance)
+        balance = await ex.balance().catch(() => monitorOnly || requireFresh ? null : balance)
         lastSlow = monitorOnly && !balance ? -Infinity : now
         lastPositionsKey = positionsKey
       }
@@ -379,7 +379,7 @@ export function createSession(ex: Exchange, store: Store, clock: () => number = 
     }
 
     // Prices of every watched symbol; one bad symbol must not stop the others.
-    const symbols = [...new Set([...positions.map(p => p.symbol), ...rules.flatMap(r => ('symbol' in r.scope ? [r.scope.symbol] : []))])]
+    const symbols = [...new Set([...positions.map(p => p.symbol), ...orders.map(o => o.symbol), ...rules.flatMap(r => ('symbol' in r.scope ? [r.scope.symbol] : r.scope.type === 'COIN_POSITIONS' ? r.scope.symbols : []))])]
     const got = await Promise.allSettled(symbols.map(s => ex.ticker(s)))
     prevQuotes = gap ? {} : quotes
     quotes = {}
@@ -535,6 +535,7 @@ export function createSession(ex: Exchange, store: Store, clock: () => number = 
 
   async function voice(text: string, at?: { symbol: string; positionIdx: number }, said?: string, manual = false): Promise<Reply> {
     const reply = (message: string) => { say(message, { first: true }); return { ok: false, message } }
+    if (requireFresh && (!privateComplete || clock() - updatedAt > STALE_MS)) return reply('Account data is stale')
     if (!normalizePhrase(text)) return reply('Heard nothing')
     const rule = matchShortcut(text, store.listShortcuts().filter(r => r.enabled))
     if (!rule) return reply(`No shortcut for "${text}"`)
@@ -563,7 +564,7 @@ export function createSession(ex: Exchange, store: Store, clock: () => number = 
         onByPosition[key] = enabled.filter(r =>
           targetsOf(r, positions, orders).some(t => t.position?.symbol === p.symbol && t.position.positionIdx === p.positionIdx)).length
       }
-      const available = !monitorOnly || privateComplete && clock() - updatedAt <= STALE_MS
+      const available = (!monitorOnly && !requireFresh) || privateComplete && clock() - updatedAt <= STALE_MS
       return {
         positions: available ? positions : [],
         balance: available ? balance : null,
@@ -660,8 +661,8 @@ export function createSession(ex: Exchange, store: Store, clock: () => number = 
     },
 
     pickers: () => ({
-      positions: monitorOnly && !privateComplete ? [] : positions.map(p => ({ ...p, epoch: epochOf(p) })),
-      orders: (monitorOnly && !privateComplete ? [] : orders).filter(o => !isTpsl(o) && o.leavesQty > 0),
+      positions: (monitorOnly || requireFresh) && (!privateComplete || clock() - updatedAt > STALE_MS) ? [] : positions.map(p => ({ ...p, epoch: epochOf(p) })),
+      orders: ((monitorOnly || requireFresh) && (!privateComplete || clock() - updatedAt > STALE_MS) ? [] : orders).filter(o => !isTpsl(o) && o.leavesQty > 0),
     }),
 
     async chart(symbol) {

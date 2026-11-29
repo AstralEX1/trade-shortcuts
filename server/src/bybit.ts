@@ -47,6 +47,25 @@ const KLINE_PATHS = { LAST: '/v5/market/kline', MARK: '/v5/market/mark-price-kli
 const PUBLIC_GET = new Set(['/v5/market/tickers', '/v5/market/instruments-info', ...Object.values(KLINE_PATHS)])
 
 const num = (v: unknown) => Number(v) || 0
+const decimalString = (v: unknown, blank = false) => typeof v === 'string' &&
+  (blank && v === '' || /^-?(?:0|[1-9]\d*)(?:\.\d+)?$/.test(v) && Number.isFinite(Number(v)))
+
+function validateEnginePositions(rows: Row[]) {
+  for (const r of rows) {
+    if (!r || !decimalString(r.size) || Number(r.size) < 0) throw new Error('Incomplete Bybit position size')
+    if (Number(r.size) === 0) continue
+    if (typeof r.symbol !== 'string' || !/^[A-Z0-9]{2,32}$/.test(r.symbol) ||
+      (r.side !== 'Buy' && r.side !== 'Sell') || ![0, 1, 2].includes(Number(r.positionIdx)) ||
+      (typeof r.positionIdx !== 'number' && typeof r.positionIdx !== 'string') || String(r.positionIdx).trim() === '' ||
+      (Number(r.positionIdx) === 1 && r.side !== 'Buy') || (Number(r.positionIdx) === 2 && r.side !== 'Sell') ||
+      ![r.avgPrice, r.markPrice].every(v => decimalString(v) && Number(v) > 0) ||
+      !decimalString(r.unrealisedPnl) ||
+      ![r.stopLoss, r.takeProfit, r.liqPrice].every(v => decimalString(v, true) && Number(v) >= 0) ||
+      !decimalString(r.positionIM) || Number(r.positionIM) < 0 ||
+      !decimalString(r.leverage) || Number(r.leverage) <= 0) throw new Error('Incomplete Bybit position facts')
+  }
+}
+
 
 /** What closed a position in this execution: a liquidation, or the full or partial stop or take profit (a trailing stop is a stop). */
 function closedBy(r: Row): ClosedBy | undefined {
@@ -66,6 +85,8 @@ export function createBybit(o: {
   key: string; secret: string; base: string
   fetch?: typeof fetch; now?: () => number; sleep?: (ms: number) => Promise<void>
   completePrivateReads?: boolean; readOnly?: boolean
+  privateCall?: (method: 'GET' | 'POST', path: string, params: Params) => Promise<unknown>
+  publicInstrument?: (symbol: string) => Promise<Instrument>
 }): Exchange {
   assertTestnet(o.base)
   const doFetch = o.fetch ?? fetch
@@ -78,6 +99,7 @@ export function createBybit(o: {
   async function call<T>(method: 'GET' | 'POST', path: string, params: Params): Promise<T> {
     const publicRead = method === 'GET' && PUBLIC_GET.has(path)
     if (method === 'POST' && o.readOnly) throw rejected('Bybit writes are disabled')
+    if (!publicRead && o.privateCall) return await o.privateCall(method, path, params) as T
     if (!publicRead && (!o.key || !o.secret)) throw rejected('Bybit private credentials are unavailable')
     const query = method === 'GET' ? new URLSearchParams(Object.entries(params).map(([k, v]) => [k, String(v)])).toString() : ''
     // Built once: a resend carries the same orderLinkId, so Bybit cannot run it twice.
@@ -143,6 +165,7 @@ export function createBybit(o: {
   }
 
   async function instrument(symbol: string): Promise<Instrument> {
+    if (o.publicInstrument) return o.publicInstrument(symbol)
     const cached = instruments.get(symbol)
     if (cached) return cached
     const [row] = (await list('/v5/market/instruments-info', { symbol })) as unknown as {
@@ -162,24 +185,35 @@ export function createBybit(o: {
     return out
   }
 
+  async function getMarginMode() {
+    if (!marginMode || now() - marginMode.at > MARGIN_MODE_TTL_MS) {
+      const info = await call<{ marginMode?: string }>('GET', '/v5/account/info', {})
+      marginMode = { value: info.marginMode ?? '', at: now() }
+    }
+    return marginMode.value
+  }
+
   return {
     async balance() {
-      const [a] = (await call<{ list: Row[] }>('GET', '/v5/account/wallet-balance', { accountType: 'UNIFIED' })).list
-      if (o.completePrivateReads && ![a?.totalEquity, a?.totalAvailableBalance].every(value =>
-        typeof value === 'string' && value.trim() !== '' && Number.isFinite(Number(value)))) {
-        throw new Error('Incomplete Bybit balance')
+      const [a] = (await call<{ list: (Row & { coin?: Row[] })[] }>('GET', '/v5/account/wallet-balance', { accountType: 'UNIFIED' })).list
+      const numeric = (value: unknown) => typeof value === 'string' && value.trim() !== '' && Number.isFinite(Number(value))
+      if (o.privateCall && await getMarginMode() === 'ISOLATED_MARGIN') {
+        const coin = a?.coin?.find(c => c.coin === 'USDT')
+        if (!coin || ![coin.equity, coin.walletBalance, coin.totalPositionIM, coin.totalOrderIM, coin.locked, coin.bonus].every(numeric) ||
+          [coin.totalPositionIM, coin.totalOrderIM, coin.locked, coin.bonus].some(v => Number(v) < 0)) {
+          throw new Error('Incomplete isolated USDT balance')
+        }
+        return { equity: Number(coin.equity), available: Math.max(0, Number(coin.walletBalance) - Number(coin.totalPositionIM) - Number(coin.totalOrderIM) - Number(coin.locked) - Number(coin.bonus)) }
       }
+      if (o.completePrivateReads && ![a?.totalEquity, a?.totalAvailableBalance].every(numeric)) throw new Error('Incomplete Bybit balance')
       return { equity: num(a?.totalEquity), available: num(a?.totalAvailableBalance) }
     },
 
     async positions(): Promise<Position[]> {
       const rows = await privateList('/v5/position/list', { settleCoin: 'USDT', limit: 200 })
+      if (o.privateCall) validateEnginePositions(rows)
       // Unified accounts set isolated margin account-wide; tradeMode stays 0 there.
-      if (!marginMode || now() - marginMode.at > MARGIN_MODE_TTL_MS) {
-        const info = await call<{ marginMode?: string }>('GET', '/v5/account/info', {})
-        marginMode = { value: info.marginMode ?? '', at: now() }
-      }
-      const accountIsolated = marginMode.value === 'ISOLATED_MARGIN'
+      const accountIsolated = await getMarginMode() === 'ISOLATED_MARGIN'
       return rows.filter(r => num(r.size) > 0).map(r => ({
         symbol: String(r.symbol),
         side: r.side as Side,
@@ -318,18 +352,21 @@ export function createBybit(o: {
     async placeOrder(r) {
       // Sent exactly as authorized: "0" with reduceOnly could close the whole position.
       if (!(Number(r.qty) > 0)) throw rejected(`Bad order qty ${r.qty}`)
-      const { orderId } = await call<{ orderId: string }>('POST', '/v5/order/create', {
+      const ack = await call<{ orderId: string; orderLinkId?: string }>('POST', '/v5/order/create', {
         category: 'linear', symbol: r.symbol, side: r.side, orderType: 'Market', qty: r.qty, positionIdx: r.positionIdx, reduceOnly: r.reduceOnly,
         // A resend after a rate limit is refused as a duplicate (110072) instead of opening a second order.
         orderLinkId: r.orderLinkId,
         ...(r.stopLoss ? { stopLoss: await tickPrice(r.symbol, r.stopLoss, 'stop') } : {}),
         ...(r.takeProfit ? { takeProfit: await tickPrice(r.symbol, r.takeProfit, 'take profit') } : {}),
       })
-      return { orderId }
+      if (o.privateCall && (!ack || typeof ack.orderId !== 'string' || !/^[A-Za-z0-9_-]{1,64}$/.test(ack.orderId) ||
+        ack.orderLinkId !== r.orderLinkId)) throw new Error('Unverified Bybit order acknowledgement')
+      return { orderId: ack.orderId }
     },
 
     async cancelOrder(symbol, orderId) {
-      await call('POST', '/v5/order/cancel', { category: 'linear', symbol, orderId })
+      const ack = await call<{ orderId?: string }>('POST', '/v5/order/cancel', { category: 'linear', symbol, orderId })
+      if (o.privateCall && ack?.orderId !== orderId) throw new Error('Unverified Bybit cancellation acknowledgement')
     },
 
     async order(symbol, ref) {

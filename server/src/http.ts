@@ -81,7 +81,7 @@ export function createServer(d: ApiDependencies): Server {
 }
 
 /** A scoped caller must authorize the owner before invoking the handler. */
-export function createApiHandler(d: ApiDependencies, scope?: { active(): boolean; templates?: Template[]; supports?(rule: ReturnType<Store['listShortcuts']>[number]): boolean }) {
+export function createApiHandler(d: ApiDependencies, scope?: { active(): boolean; templates?: Template[]; supports?(rule: ReturnType<Store['listShortcuts']>[number]): boolean; fullEngine?: boolean; confirm?(proposal: import('./types.ts').Proposal, run: () => ReturnType<Session['confirm']>): ReturnType<Session['confirm']> }) {
   const { session, store } = d
   const active = () => {
     if (scope && !scope.active()) throw new HttpError(404, 'Not found')
@@ -120,7 +120,7 @@ export function createApiHandler(d: ApiDependencies, scope?: { active(): boolean
 
     try {
       active()
-      if (scope && (path === '/api/command' || path === '/api/voice')) throw new HttpError(404, 'Not found')
+      if (scope && !scope.fullEngine && (path === '/api/command' || path === '/api/voice')) throw new HttpError(404, 'Not found')
       const route = `${req.method} ${path}`
       const num = (name: string) => (url.searchParams.has(name) ? Number(url.searchParams.get(name)) : undefined)
 
@@ -158,7 +158,7 @@ export function createApiHandler(d: ApiDependencies, scope?: { active(): boolean
         if (scope) {
           const record = store.proposal(proposal[1])
           if (!record) throw new HttpError(404, 'Not found')
-          if (!record.simulated && proposal[2] !== 'dismiss') throw new HttpError(409, 'Requires a current signer review')
+          if (!record.simulated && !scope.fullEngine && proposal[2] !== 'dismiss') throw new HttpError(409, 'Requires a current signer review')
         }
         const b = await json(req)
         if (proposal[2] === 'pick') {
@@ -167,7 +167,10 @@ export function createApiHandler(d: ApiDependencies, scope?: { active(): boolean
         }
         if (proposal[2] === 'dismiss') return send(res, 200, session.dismiss(proposal[1], b.by === 'app' ? 'app' : 'glasses'))
         if (typeof b.idempotencyKey !== 'string' || !b.idempotencyKey || b.idempotencyKey.length > 100) throw new HttpError(400, 'Expected {idempotencyKey}')
-        const r = await session.confirm(proposal[1], b.idempotencyKey)
+        const record = scope?.confirm && store.proposal(proposal[1])
+        const idempotencyKey = b.idempotencyKey
+        const run = () => session.confirm(proposal[1], idempotencyKey)
+        const r = await (record && scope?.confirm ? scope.confirm(record, run) : run())
         return send(res, 200, { ok: r.ok, message: r.message, executionId: r.execution?.id, status: r.execution?.status })
       }
       const proposalExecution = path.match(/^\/api\/proposals\/([\w-]+)\/execution$/)
