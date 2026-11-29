@@ -1,4 +1,4 @@
-import { PERSONAL_SLIPPAGE, type PersonalReview } from '../../shared/personal-wire.ts'
+import { PERSONAL_SLIPPAGE, personalCloseQty, type PersonalReview } from '../../shared/personal-wire.ts'
 import type { Execution, Position, Proposal, ServerState, Side } from '../../server/src/types.ts'
 import type { ConditionType } from '../../server/src/registry.ts'
 import { coin, price } from '../../server/src/format.ts'
@@ -373,10 +373,12 @@ export function personalScreen(o: {
     tone: { ...TONE }, icon: '', choices: [], at: 0, card: null,
   }
   const p = card.snapshot.position
+  const qty = card.closePercent === undefined ? p.qty : personalCloseQty(p, card.closePercent)
+  if (qty === null) return personalScreen({ ...o, review: null, status: 'Close quantity unavailable' })
   return framed({
     layout: 'alert', key: 'personal:' + card.id, card: null, icon: card.rule ? REASON_ICON.NEAR_LIQUIDATION : 'exit',
     head: { who: `${coin(p.symbol)} ${sideWord(p.side)}`, why: card.rule ? lensWhy(card.rule.reason) : 'Market close', queue: '' },
-    labels: ['Dismiss', `Close 100% · ${p.qty} ${coin(p.symbol)}`], choices: ['dismiss', 'confirm'],
+    labels: ['Dismiss', `Close ${card.closePercent ?? '100'}% · ${qty} ${coin(p.symbol)}`], choices: ['dismiss', 'confirm'],
     hint: at => at ? `${TAP.confirm} · market · max ${PERSONAL_SLIPPAGE}% worse price` : `swipe: choose · ${TAP.dismiss}`,
   }, { cursor: o.cursor })
 }

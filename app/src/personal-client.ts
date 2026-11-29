@@ -1,6 +1,6 @@
 import {
   PERSONAL_BALANCE_INTERVAL_MS, PERSONAL_FRESH_MS, PERSONAL_KEY_ID, PERSONAL_ORDER_REF, PERSONAL_PREFIX, PERSONAL_REVIEW_MS, PERSONAL_SYMBOL, PERSONAL_WINDOW_MS,
-  personalClose, samePersonalPosition, validPersonalPosition, validPositionSnapshot,
+  personalClose, samePersonalPosition, validPersonalReview, validPositionSnapshot,
   type HybridLease, type HybridMode, type PersonalBalance, type PersonalMonitorResult, type PersonalMonitorTicket, type PersonalOperation, type PersonalReceipt, type PersonalReview, type PersonalSnapshot, type PersonalTicket,
 } from '../../shared/personal-wire.ts'
 import { importPersonalKey, signPersonal } from './personal-signer.ts'
@@ -94,7 +94,7 @@ export function createPersonalClient(o: {
   }
 
   function freezeReview(review: PersonalReview | null | undefined, account: string): PersonalReview | null {
-    if (!review || review.snapshot.account !== account || !fresh(review.snapshot) || !validPersonalPosition(review.snapshot.position) ||
+    if (!review || review.snapshot.account !== account || !fresh(review.snapshot) || !validPersonalReview(review) ||
       !/^[a-f0-9-]{36}$/.test(review.id) || !PERSONAL_ORDER_REF.test(review.orderLinkId) ||
       !Number.isSafeInteger(review.expiresAt) || review.expiresAt <= serverNow() || review.expiresAt - serverNow() > PERSONAL_REVIEW_MS + 500) return null
     const rule = review.rule
@@ -338,7 +338,7 @@ export function createPersonalClient(o: {
           review = (await read<{ review: PersonalReview }>(c, slot, positionOps)).review
         }
         if (!foreground(mark) || review.snapshot.account !== state.snapshot?.account || !fresh(review.snapshot) ||
-          !validPersonalPosition(review.snapshot.position) || !/^[a-f0-9-]{36}$/.test(review.id) || !PERSONAL_ORDER_REF.test(review.orderLinkId) ||
+          !validPersonalReview(review) || !/^[a-f0-9-]{36}$/.test(review.id) || !PERSONAL_ORDER_REF.test(review.orderLinkId) ||
           !Number.isSafeInteger(review.expiresAt) || review.expiresAt <= serverNow() ||
           review.expiresAt - serverNow() > PERSONAL_REVIEW_MS + 500) throw new Error()
         const snapshot = Object.freeze({ ...review.snapshot, position: Object.freeze({ ...review.snapshot.position }) })

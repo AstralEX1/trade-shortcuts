@@ -50,7 +50,7 @@ The implemented Hybrid Testnet pilot keeps the Personal API secret on the phone.
 | Mode | Availability |
 | --- | --- |
 | Browser / local paper demo | Full paper walkthrough; no exchange writes |
-| Personal Testnet | BTCUSDT liquidation-distance rule and capped full reduce-only close (up to 0.01 BTC), UTA 2.0 cross, one-way |
+| Personal Testnet | BTCUSDT liquidation-distance and profit/loss rules, percentage reduce-only close (position up to 0.01 BTC), UTA 2.0 cross, one-way |
 | Try Demo | Shared operator-prepared Testnet position, separate guest history |
 
 Hybrid currently supports the bounded close path, not all paper-demo actions. A private HTTPS relay and installed package are required for an authenticated trial. Physical G2/R1, installed iOS/Android and authenticated Hybrid execution remain unverified. Mainnet is disabled. [Hybrid testing instructions](docs/judge-testing.md#hybrid-lite-testnet-rehearsal-private-pilot).
