@@ -338,7 +338,7 @@ export function createPersonalServer(o: {
           store.transaction(() => {
             const previous = journal.personalSigner(accountId)
             if (previous && previous !== t.owner && t.replace) { disarm(previous); journal.revoke(previous) }
-            if (!journal.bind(t.owner, bound.generation, accountId, t.keyDigest, 'personal')) throw new HttpError(409, 'This Testnet account already has an active signer')
+            if (!journal.bind(t.owner, bound.generation, accountId, t.keyDigest, 'personal')) throw new HttpError(409, 'This Testnet account has an active signer or is reserved for Demo')
           })
           return { connection: { account: '…' + accountId.slice(-4), observedAt: at, position: null, fullEngine: true } satisfies PersonalSnapshot }
         }
@@ -604,7 +604,7 @@ export function createPersonalServer(o: {
         } catch { throw new HttpError(503, 'Could not verify the shared Testnet account. Try again later.') }
         if (!journal.session(tokenDigest)) throw missing()
         if (clock() - verified.snapshot.observedAt >= PERSONAL_FRESH_MS) throw changed()
-        if (!keyDigest && !journal.bind(owner, session.generation, verified.accountId, 'demo', 'demo')) throw changed()
+        if (!keyDigest && !journal.bind(owner, session.generation, verified.accountId, 'demo', 'demo')) throw new HttpError(409, 'Shared Testnet account must be reserved for Demo only')
         if (keyDigest && session.accountId !== verified.accountId) throw new HttpError(409, 'Reconnect to the shared Testnet account')
         return { connection: { ...verified.snapshot, ...(signer && { canTrade: verified.writable && demoWritesEnabled() }) } }
       }

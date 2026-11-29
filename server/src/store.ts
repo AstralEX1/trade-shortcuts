@@ -383,6 +383,15 @@ export function createStore(path: string, clock: () => number = Date.now) {
           CREATE TABLE IF NOT EXISTS personal_replay (digest TEXT PRIMARY KEY, expires_at INTEGER NOT NULL);`)
         run('INSERT OR IGNORE INTO meta VALUES (?, ?)', 'personal_uid', policy)
         run('INSERT OR IGNORE INTO meta VALUES (?, ?)', 'hybrid_session_schema', '2')
+        for (const row of all('SELECT account_id, mode FROM personal_sessions WHERE account_id IS NOT NULL')) {
+          const key = 'hybrid-account-mode:' + String(row.account_id)
+          const old = get('SELECT value FROM meta WHERE key = ?', key)
+          if (!old) run('INSERT INTO meta VALUES (?, ?)', key, String(row.mode))
+          else if (old.value !== row.mode) run('UPDATE meta SET value = ? WHERE key = ?', 'conflict', key)
+        }
+        run(`DELETE FROM personal_sessions WHERE account_id IS NOT NULL AND EXISTS (
+          SELECT 1 FROM meta WHERE key = 'hybrid-account-mode:' || personal_sessions.account_id AND value = 'conflict'
+        )`)
       })
       return {
         createSession(digest: string, resumeDigest: string, owner: string, mode: HybridMode) {
@@ -423,11 +432,17 @@ export function createStore(path: string, clock: () => number = Date.now) {
         bind(owner: string, generation: number, accountId: string, keyDigest: string, mode: HybridMode) {
           return store.transaction(() => {
             const now = clock()
+            const modeKey = 'hybrid-account-mode:' + accountId
+            const previousMode = get('SELECT value FROM meta WHERE key = ?', modeKey)
+            if (previousMode && previousMode.value !== mode) return false
+            if (get('SELECT 1 FROM personal_sessions WHERE account_id = ? AND mode != ? AND expires_at > ?', accountId, mode, now)) return false
             if (mode === 'personal' && get("SELECT 1 FROM personal_sessions WHERE mode = 'personal' AND owner != ? AND account_id = ? AND expires_at > ?", owner, accountId, now)) return false
             const result = db.prepare(`UPDATE personal_sessions SET key_digest = ?, account_id = ?, expires_at = ?
               WHERE owner = ? AND generation = ? AND mode = ? AND expires_at > ? AND key_digest IS NULL AND (account_id IS NULL OR account_id = ?)`)
               .run(keyDigest, accountId, now + 2 * 60 * 60_000, owner, generation, mode, now, accountId)
-            return result.changes === 1
+            if (result.changes !== 1) return false
+            run('INSERT OR IGNORE INTO meta VALUES (?, ?)', modeKey, mode)
+            return true
           })
         },
         revoke(owner: string) {
