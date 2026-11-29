@@ -3,6 +3,7 @@ import { createHmac } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { backup, DatabaseSync } from 'node:sqlite'
 import { test } from 'node:test'
 import { encodeOperation, type PersonalOperation } from '../../shared/personal-wire.ts'
 import type { PersonalRequest } from '../src/personal-bybit.ts'
@@ -17,7 +18,7 @@ const instrument = { symbol: 'BTCUSDT', status: 'Trading', contractType: 'Linear
   lotSizeFilter: { qtyStep: '0.001', minOrderQty: '0.001', maxMktOrderQty: '100', minNotionalValue: '5' } }
 const result = (value: unknown) => ({ retCode: 0, retMsg: '', result: value })
 
-test('Personal HTTP relay isolates owners and journals a single uncertain write, then verifies partial cancellation after restart', async t => {
+test('Personal HTTP relay isolates owners and journals a single uncertain write, then verifies partial cancellation after restoring a journal backup', async t => {
   const { createPersonalServer } = await import('../src/personal-http.ts')
   const { createStore } = await import('../src/store.ts')
   const dir = mkdtempSync(join(tmpdir(), 'trade-shortcuts-personal-test-'))
@@ -237,6 +238,8 @@ test('Personal HTTP relay isolates owners and journals a single uncertain write,
   const envelope1 = signedAccount()
   const envelope2 = signedPosition()
   const untilRead = reads
+  await call('read', { ticket: '00000000-0000-0000-0000-000000000000', envelopes: [envelope1, envelope2] }, token, 404)
+  await call('read', { ticket: reservation.ticket, envelopes: [envelope1, { ...envelope2, signature: 'malformed' }] }, token, 400)
   await call('read', { ticket: reservation.ticket, envelopes: [envelope1, { ...envelope2, url: 'https://api.bybit.com' }] }, token, 400)
   assert.equal(reads, untilRead)
   await call('read', { ticket: reservation.ticket, envelopes: [envelope1, envelope2] }, token)
@@ -259,10 +262,16 @@ test('Personal HTTP relay isolates owners and journals a single uncertain write,
   assert.equal((await call('history', undefined, token)).history[0].status, 'UNKNOWN')
 
   await new Promise<void>(resolve => server.close(() => resolve()))
+  const restoredPath = join(dir, 'restored.db')
+  const source = new DatabaseSync(path, { readOnly: true })
+  try { await backup(source, restoredPath) } finally { source.close() }
   store.close()
-  store = createStore(path, () => now)
+  store = createStore(restoredPath, () => now)
   server = createPersonalServer({ store, uid, transmit, clock: () => now })
   url = await listen()
+  assert.equal((await call('history', undefined, token)).history[0].status, 'UNKNOWN')
+  await startReview(409)
+  assert.equal(writes, 1)
   const reconcile = async () => {
     const { ticket } = await call('reconcile-ticket', { proposalId: review.id }, token)
     return call('read', { ticket, envelopes: [sign({ kind: 'orderByRef', symbol: 'BTCUSDT', orderLinkId: ref }),
