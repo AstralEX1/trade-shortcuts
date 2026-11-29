@@ -365,6 +365,7 @@ let drawing = false
 let redraw = false
 async function draw() {
   const now = current()
+  if (personal && !now.choices.length && cursor.key) cursor = { key: '', at: 0 }
   $('preview').textContent = previewText(now)
   const icon = $('preview-icon')
   if (icon.dataset.icon !== now.icon) { icon.dataset.icon = now.icon; icon.innerHTML = now.icon ? svg(now.icon) : '' }

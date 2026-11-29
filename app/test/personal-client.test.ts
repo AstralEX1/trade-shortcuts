@@ -107,11 +107,61 @@ test('automatic Personal monitoring review is accepted once and frozen', async (
   assert.ok(Object.isFrozen(client.state.review!.snapshot))
   assert.ok(Object.isFrozen(client.state.review!.snapshot.position))
   const displayed = client.state.review
-  nowAt += 6000
+  nowAt += 2000
   await client.pollAccount()
   assert.equal(client.state.review, displayed, 'fresh account evidence keeps the same reviewed card')
   assert.equal(client.state.snapshot?.observedAt, nowAt)
 })
+
+for (const incomplete of ['rejected', 'missing position']) {
+  test('Personal monitoring pauses on a ' + incomplete + ' observation', async () => {
+    const { createPersonalClient } = await import('../src/personal-client.ts')
+    let reading = 'connect'
+    let nowAt = now
+    let failed = false
+    let reservations = 0
+    const automatic = { ...review, snapshot: { ...snapshot, observedAt: now + 2000 },
+      rule: { id: 'rule-1', version: 2, title: 'Near liquidation close', reason: '2.5% to liquidation' } }
+    const client = createPersonalClient({
+      now: () => nowAt, foreground: () => true, changed: () => {},
+      request: async route => {
+        if (route === 'session') return { token: 'session-bearer' }
+        if (route === 'connect-ticket' || route === 'monitor-ticket') {
+          reading = route
+          return { ticket: reading, issuedAt: nowAt }
+        }
+        if (route === 'history') return { history: [] }
+        if (route === 'reserve') { reservations++; return {} }
+        if (route === 'read') {
+          const current = { ...snapshot, observedAt: nowAt, canMonitor: true }
+          if (reading === 'connect-ticket') return { connection: current }
+          if (failed && incomplete === 'rejected') throw new Error('Incomplete position or instrument data')
+          return { monitor: failed ? { ...current, position: undefined } : current, review: automatic }
+        }
+        assert.fail('Unexpected route: ' + route)
+      },
+    })
+    await client.connect('synthetic-personal-key', secret)
+    nowAt += 2000
+    await client.pollAccount()
+    const displayed = client.state.review
+    assert.ok(displayed)
+    failed = true
+    nowAt += 2000
+    await client.pollAccount()
+    assert.equal(client.state.review, null)
+    assert.equal(client.state.snapshot?.position, null)
+    assert.equal(client.state.monitoringPaused, true)
+    await client.choose(displayed, 'confirm')
+    assert.equal(reservations, 0)
+    failed = false
+    nowAt += 2000
+    await client.pollAccount()
+    assert.equal(client.state.monitoringPaused, false)
+    assert.deepEqual(client.state.review, automatic)
+    assert.notEqual(client.state.review, displayed)
+  })
+}
 
 test('Demo refreshes in the foreground, clears stale positions, and does not replace an active review', async () => {
   const { createPersonalClient } = await import('../src/personal-client.ts')
