@@ -107,8 +107,10 @@ test('automatic Personal monitoring review is accepted once and frozen', async (
   assert.ok(Object.isFrozen(client.state.review!.snapshot))
   assert.ok(Object.isFrozen(client.state.review!.snapshot.position))
   const displayed = client.state.review
+  nowAt += 6000
   await client.pollAccount()
-  assert.equal(client.state.review, displayed)
+  assert.equal(client.state.review, displayed, 'fresh account evidence keeps the same reviewed card')
+  assert.equal(client.state.snapshot?.observedAt, nowAt)
 })
 
 test('Demo refreshes in the foreground, clears stale positions, and does not replace an active review', async () => {

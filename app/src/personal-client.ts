@@ -291,10 +291,16 @@ export function createPersonalClient(o: {
         const { monitor: snapshot, balance, review } = await read<PersonalMonitorResult>(c, ticket, operations, active)
         if (!active() || !validSnapshot(snapshot, 'personal') || snapshot.account !== before.account ||
           !snapshot.canMonitor || !fresh(snapshot)) return
-        const automatic = freezeReview(review, before.account)
-        const nextReview = automatic ?? (state.review?.rule ? null : state.review)
+        const displayed = state.review
+        let automatic: PersonalReview | null
+        if (displayed?.rule && review?.id === displayed.id) {
+          const unchanged = displayed.expiresAt > serverNow() && samePersonalPosition(displayed.snapshot, snapshot) &&
+            JSON.stringify(review) === JSON.stringify(displayed)
+          automatic = unchanged ? displayed : null
+        } else automatic = freezeReview(review, before.account)
+        const nextReview = automatic ?? (displayed?.rule ? null : displayed)
         const available = withBalance ? balance : state.balance
-        update({ snapshot: nextReview?.snapshot ?? snapshot, balance: freshBalance(available) ? available : null, monitoringPaused: false,
+        update({ snapshot, balance: freshBalance(available) ? available : null, monitoringPaused: false,
           review: nextReview, ...(automatic ? { message: 'Review on glasses' } : state.review?.rule && !nextReview ? { message: 'Review ended. Open a new review.' } : {}) })
       } catch (error) {
         if (error instanceof RelayError && error.status === 404) endSession(c)
