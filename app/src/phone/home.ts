@@ -1,6 +1,7 @@
 /** Shortcuts, the home screen (spec §5.1): your shortcuts, templates and connection status. */
 import * as api from '../api.ts'
 import type { ApiError, TemplateTile, Tile } from '../api.ts'
+import { accountLabel } from './account-label.ts'
 import { ACTION_ICON, WARN, icon } from './icons.ts'
 import { templateTitle } from './sentence.ts'
 import { app, h, isOffline, toast } from './ui.ts'
@@ -23,7 +24,7 @@ function statusLine(s: api.SettingsPage | null, err: unknown) {
   const up = s?.bybit.status === 'Connected'
   const source = s?.bybit.source ?? ''
   const label = err ? (unauthorized ? 'Check the server token' : 'Server offline')
-    : up && (source === 'Paper' || source === 'Sandbox') ? 'Paper' : `Bybit · ${up ? (source.includes('testnet') ? 'Testnet' : 'Demo') : 'Offline'}`
+    : accountLabel(source, up)
   return h('a', { class: 'status-line', href: '#/settings', 'aria-label': `${label}${err ? '' : `, Even ${g2()}`}. Settings` },
     h('span', { class: `dot${up && !err ? ' is-on' : err ? ' is-muted' : ''}`, 'aria-hidden': 'true' }),
     label,
