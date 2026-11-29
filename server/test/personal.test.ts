@@ -269,6 +269,9 @@ test('Personal HTTP relay isolates owners and journals a single uncertain write,
   store = createStore(restoredPath, () => now)
   server = createPersonalServer({ store, uid, transmit, clock: () => now })
   url = await listen()
+  const retryAfterRestore = (await call('submit', { proposalId: review.id, envelope }, token)).receipt
+  assert.equal(retryAfterRestore.id, submitted.receipt.id)
+  assert.equal(retryAfterRestore.status, 'UNKNOWN')
   assert.equal((await call('history', undefined, token)).history[0].status, 'UNKNOWN')
   await startReview(409)
   assert.equal(writes, 1)
