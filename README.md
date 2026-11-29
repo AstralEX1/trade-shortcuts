@@ -2,7 +2,7 @@
 
 Trading alerts and order confirmations for [Even Realities G2](https://www.evenrealities.com/). Build a shortcut on your phone; review the exact action on your glasses before anything is sent.
 
-**[Try the browser demo](https://tradeshortcuts.xyz/sandbox/#liquidation)** · **[Try on your G2 — Bybit Testnet](docs/judge-testing.md#try-on-your-g2)** · [Website](https://tradeshortcuts.xyz/) · [Pitch](https://x.com/AstralEX163/status/2126603447172841705)
+**[Try the browser demo](https://tradeshortcuts.xyz/sandbox/#liquidation)** · **[Try on your G2 — Bybit Testnet](docs/judge-testing.md#try-on-your-g2)** · **[Try in Even Hub Simulator](docs/judge-testing.md#try-in-even-hub-simulator)** · [Website](https://tradeshortcuts.xyz/) · [Pitch](https://x.com/AstralEX163/status/2126603447172841705)
 
 ## Try it
 
@@ -12,7 +12,7 @@ Trading alerts and order confirmations for [Even Realities G2](https://www.evenr
 
 No account, credentials, installation or funds are needed. The [hosted phone app](https://tradeshortcuts.xyz/phone/) also uses a fake-only paper backend.
 
-**On G2:** use the hosted Bybit Testnet shared-account demo through the current Hybrid Beta invitation. [Judge walkthrough](docs/judge-testing.md#try-on-your-g2). [Local paper simulator and QR setup](docs/judge-testing.md#developer-fallback-paper-only) remain available as developer fallbacks.
+**On G2:** use the hosted Bybit Testnet shared-account demo through the current Hybrid Beta invitation. [Judge walkthrough](docs/judge-testing.md#try-on-your-g2). **Without glasses:** [Even Hub Simulator](docs/judge-testing.md#try-in-even-hub-simulator) runs the paper demo locally. [Local QR](docs/judge-testing.md#local-qr-on-your-own-g2) remains an optional developer fallback.
 
 ## Product
 
@@ -51,6 +51,6 @@ Personal uses the original rule engine, editor, proposal review and History. Dem
 
 Even Hub SDK · TypeScript · Node.js · SQLite · Vite · React / Base UI.
 
-Built for the [Heads Up Hackathon](https://dorahacks.io/hackathon/even-realities/detail), Exchanges & Stocks track (Bybit). Demo video: [pitch](https://x.com/AstralEX163/status/2126603447172841705) / [paper demo clip](assets/demo.mp4). The public Git history records no commits before November 23, 2026; third-party SDKs and libraries pre-existed the event. No funds are held by Trade Shortcuts.
+Built for the [Heads Up Hackathon](https://dorahacks.io/hackathon/even-realities/detail), Exchanges & Stocks track (Bybit). [Submission checklist](docs/hackathon.md). Demo video: [pitch](https://x.com/AstralEX163/status/2126603447172841705) / [paper demo clip](assets/demo.mp4). The public Git history records no commits before November 23, 2026; third-party SDKs and libraries pre-existed the event. No funds are held by Trade Shortcuts.
 
 [MIT License](LICENSE) · [Privacy policy](https://tradeshortcuts.xyz/privacy.html)

@@ -6,6 +6,7 @@ Trade Shortcuts lets derivatives traders define conditional rules on a phone and
 
 - [Public source and setup](../README.md)
 - [Hosted G2 judge walkthrough](judge-testing.md#try-on-your-g2)
+- [Official Even Hub Simulator (no glasses required)](judge-testing.md#try-in-even-hub-simulator)
 - [Browser demo](https://tradeshortcuts.xyz/sandbox/#liquidation)
 - [Pitch](https://x.com/AstralEX163/status/2126603447172841705) and [paper demo clip](../assets/demo.mp4) (maintainer must verify the submitted video is at most three minutes)
 - Optional EHPK: build from the reviewed source with the actual hosted HTTPS origin; verify the published Beta package ID, version and tester membership separately.

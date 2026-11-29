@@ -17,9 +17,19 @@ Acknowledged is not filled. If the outcome is unknown, do not retry; ask the mai
 
 [Open the Sandbox](https://tradeshortcuts.xyz/sandbox/#liquidation), select **Liquidation alert → Play**, then **Down → Click** to confirm **Close 50%**. The simulated lens displays **Closed 0.025 BTC** in the same card; check History. **Start over** resets the isolated paper account. No keys or funds.
 
+## Try in Even Hub Simulator
+
+No physical glasses are required. The official simulator runs the paper demo locally with a fresh fake account. On a computer with a desktop session and Node.js 22.18+:
+
+```sh
+git clone https://github.com/AstralEX1/trade-shortcuts.git && cd trade-shortcuts && npm run demo
+```
+
+If you already cloned it, just run `npm run demo`. In the simulator use **Down → Click** on the BTC alert and check the fill in the same card in **Glasses Display** and in **History** in the simulator's **Browser** window. [Even Hub Simulator](https://hub.evenrealities.com/docs/test/simulator)
+
 ## Developer fallback (paper only)
 
-The local QR and official simulator below are optional, use fake positions and are not the hosted judge path.
+The local QR is optional and is not the hosted judge path.
 
 ## Local QR on your own G2
 
@@ -40,16 +50,6 @@ In the **Even Realities** app, open **Even Hub → Developer section → Scan QR
 The alert first appears about 30 seconds after the demo starts and can reopen while the condition holds. Press **Ctrl+C** to stop. Run `npm run demo -- --qr` again for a fresh account.
 
 If the phone can't open the QR, check the two devices are on the same private Wi-Fi and allow the Even app local network access if prompted. With multiple network connections, run `npm run demo -- --qr YOUR_WIFI_IP` using the computer's Wi-Fi IPv4 address. This developer preview is open to devices that can reach the demo on your network while the command runs. [Even Hub local testing](https://hub.evenrealities.com/docs/test/local-testing)
-
-## In the official Even Hub Simulator
-
-On a computer with a desktop session, use the same clone command but omit `-- --qr`:
-
-```sh
-git clone https://github.com/AstralEX1/trade-shortcuts.git && cd trade-shortcuts && npm run demo
-```
-
-If you already cloned it, just run `npm run demo`. In the simulator use **Down → Click** on the BTC alert and check the fill in **Glasses Display** and in **History** in the simulator's **Browser** window. [Even Hub Simulator](https://hub.evenrealities.com/docs/test/simulator)
 
 ## Maintainer
 
