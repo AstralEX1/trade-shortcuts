@@ -27,6 +27,7 @@ test('Personal HTTP relay isolates owners and journals a single uncertain write,
 
   let now = 1_800_000_000_012
   let writes = 0
+  let expectedQty = '0.002'
   let reads = 0
   let ref = ''
   let orderObserved = false
@@ -64,7 +65,7 @@ test('Personal HTTP relay isolates owners and journals a single uncertain write,
       case '/v5/order/create': {
         writes++
         const body = JSON.parse(request.body ?? '')
-        assert.deepEqual(body, { category: 'linear', symbol: 'BTCUSDT', side: 'Sell', orderType: 'Market', qty: '0.004',
+        assert.deepEqual(body, { category: 'linear', symbol: 'BTCUSDT', side: 'Sell', orderType: 'Market', qty: expectedQty,
           positionIdx: 0, reduceOnly: true, orderLinkId: ref, slippageToleranceType: 'Percent', slippageTolerance: '0.50' })
         assert.ok(store.openExecutions().some(e => e.status === 'SUBMITTING'))
         lastWriteDeadline = request.expiresAt
@@ -73,7 +74,7 @@ test('Personal HTTP relay isolates owners and journals a single uncertain write,
       case '/v5/order/realtime': return Response.json(result({ category: 'linear', list: [], nextPageCursor: '' }))
       case '/v5/order/history': return Response.json(result({ category: 'linear', list: orderObserved ? [{
         orderLinkId: ref, orderId: 'order-one', symbol: 'BTCUSDT', side: 'Sell', positionIdx: 0,
-        qty: '0.004', orderType: 'Market', reduceOnly: true, orderStatus: recovery ? 'Filled' : 'Cancelled', cumExecQty: recovery ? '0.004' : '0.002', avgPrice: '49800',
+        qty: expectedQty, orderType: 'Market', reduceOnly: true, orderStatus: recovery ? 'Filled' : 'Cancelled', cumExecQty: recovery ? expectedQty : '0.001', avgPrice: '49800',
       }] : [], nextPageCursor: '' }))
       default: assert.fail('Unexpected relay endpoint')
     }
@@ -173,7 +174,7 @@ test('Personal HTTP relay isolates owners and journals a single uncertain write,
     method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer ' + token },
     body: JSON.stringify({ name: 'Risk close', scope: { type: 'ALL_POSITIONS' },
       conditions: { logic: 'ALL', items: [{ id: 'c1', type: 'NEAR_LIQUIDATION', distancePct: '3' }] },
-      action: { type: 'CLOSE_POSITION', percent: '100' },
+      action: { type: 'CLOSE_POSITION', percent: '50' },
       trigger: { mode: 'ON_ENTRY' }, delivery: { glasses: true, phone: true } }),
   })
   assert.equal(created.status, 201)
@@ -188,7 +189,7 @@ test('Personal HTTP relay isolates owners and journals a single uncertain write,
   const automatic = await call('read', { ticket: autoTicket, envelopes: [signedAccount(), signedPosition()] }, token)
   assert.equal(automatic.review?.rule?.title, 'Risk close')
   assert.equal(automatic.review.snapshot.position.qty, '0.004')
-  assert.equal(automatic.review.closePercent, '100')
+  assert.equal(automatic.review.closePercent, '50')
   assert.equal(writes, 0)
   const reservedAuto = await call('reserve', { proposalId: automatic.review.id }, token)
   livePosition = { ...position, liqPrice: '40000' }
@@ -245,8 +246,8 @@ test('Personal HTTP relay isolates owners and journals a single uncertain write,
   assert.equal(reads, untilRead)
   await call('read', { ticket: reservation.ticket, envelopes: [envelope1, envelope2] }, token)
   await call('read', { ticket: reservation.ticket, envelopes: [envelope1, envelope2] }, token, 409)
-  const envelope = sign({ kind: 'reduceOnlyMarketClose', symbol: 'BTCUSDT', side: 'Sell', qty: '0.004', positionIdx: 0, orderLinkId: ref })
-  for (const payload of [envelope.payload.replace('"qty":"0.004"', '"qty":"0.005"'), envelope.payload.replace('"reduceOnly":true', '"reduceOnly":false,"reduceOnly":true')]) {
+  const envelope = sign({ kind: 'reduceOnlyMarketClose', symbol: 'BTCUSDT', side: 'Sell', qty: '0.002', positionIdx: 0, orderLinkId: ref })
+  for (const payload of [envelope.payload.replace('"qty":"0.002"', '"qty":"0.004"'), envelope.payload.replace('"reduceOnly":true', '"reduceOnly":false,"reduceOnly":true')]) {
     await call('submit', { proposalId: review.id, envelope: { ...envelope, payload } }, token, 400)
   }
   await call('submit', { proposalId: review.id, envelope: { ...envelope, timestamp: now - 3000 } }, token, 409)
@@ -257,7 +258,7 @@ test('Personal HTTP relay isolates owners and journals a single uncertain write,
   assert.equal(lastWriteDeadline, envelope.timestamp + 3000)
   assert.equal((await call('submit', { proposalId: review.id, envelope }, token)).receipt.id, submitted.receipt.id)
   // A retry may recover an execution, but its submitted bytes still have to match the reserved close.
-  await call('submit', { proposalId: review.id, envelope: { ...envelope, payload: envelope.payload.replace('"qty":"0.004"', '"qty":"0.005"') } }, token, 400)
+  await call('submit', { proposalId: review.id, envelope: { ...envelope, payload: envelope.payload.replace('"qty":"0.002"', '"qty":"0.004"') } }, token, 400)
   assert.equal(writes, 1)
   assert.deepEqual((await call('history', undefined, stranger, 404)).history, undefined)
   assert.equal((await call('history', undefined, token)).history[0].status, 'UNKNOWN')
@@ -287,7 +288,7 @@ test('Personal HTTP relay isolates owners and journals a single uncertain write,
   const filled = (await reconcile()).receipt
   assert.equal(filled.status, 'PARTIALLY_FILLED')
   assert.equal(filled.terminal, true)
-  assert.equal(filled.filledQty, 0.002)
+  assert.equal(filled.filledQty, 0.001)
   assert.equal(filled.avgPrice, 49800)
   assert.equal(filled.orderId, 'order-one')
   assert.equal((await call('history', undefined, token)).history[0].id, submitted.receipt.id)
@@ -296,6 +297,7 @@ test('Personal HTTP relay isolates owners and journals a single uncertain write,
   assert.ok(requests.every(req => req.url.hostname === 'api-testnet.bybit.com'))
 
   recovery = true
+  expectedQty = '0.004'
   orderObserved = false
   review = await startReview()
   ref = review.orderLinkId
