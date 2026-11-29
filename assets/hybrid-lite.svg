@@ -40,9 +40,9 @@
   <path d="M176 68v96" class="wire both"/>
   <text x="188" y="81" class="label">Even SDK</text>
   <path d="M280 188h49" class="wire"/><path d="M540 188h-59" class="wire"/>
-  <path d="M405 212v104" class="wire"/><path d="M176 316V212" class="wire"/>
+  <path d="M405 212v104" class="wire"/><path d="M244 316V212" class="wire"/>
   <text x="417" y="254" class="label">Signed requests</text>
-  <text x="188" y="254" class="label">Proposals &amp; results</text>
+  <text x="256" y="254" class="label">Proposals &amp; results</text>
   <path d="M176 419v-55" class="wire"/><path d="M280 340h21v103h28" class="wire"/>
   <path d="M405 364v24h170v137" class="wire both"/><path d="M628 364v161" class="wire both"/>
   <text x="523" y="515" class="label">HTTPS</text>
