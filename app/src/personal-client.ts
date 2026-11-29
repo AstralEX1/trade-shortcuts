@@ -9,10 +9,10 @@ import { importPersonalKey, signPersonal } from './personal-signer.ts'
 
 const positionOps = [{ kind: 'accountInfo' }, { kind: 'positions', symbol: PERSONAL_SYMBOL }] as const
 type Request = (route: string, token: string, body?: object) => Promise<unknown>
-type LeaseReply = Partial<HybridLease> & Pick<HybridLease, 'token'> & { relayIp?: string; fullEngine?: boolean }
+type LeaseReply = Partial<HybridLease> & Pick<HybridLease, 'token'> & { relayIp?: string; fullEngine?: boolean; voice?: boolean }
 type Connection = {
   key: CryptoKey | null; apiKey: string | null; token: string; resumeToken: string
-  mode: HybridMode; relayIp: string; fullEngine: boolean
+  mode: HybridMode; relayIp: string; fullEngine: boolean; voice: boolean
 }
 type Reservation = Partial<PersonalTicket> & { receipt: PersonalReceipt }
 class RelayError extends Error {
@@ -52,12 +52,15 @@ export function createPersonalClient(o: {
   const state = {
     monitoringPaused: false, balance: null as PersonalBalance | null, snapshot: null as PersonalSnapshot | null, review: null as PersonalReview | null,
     history: [] as PersonalReceipt[], lastProposalId: '', message: '', busy: false, clockOffsetMs: null as number | null,
-    mode: null as HybridMode | null, relayIp: '', replaceNeeded: false,
+    mode: null as HybridMode | null, relayIp: '', replaceNeeded: false, voiceAvailable: false,
   }
   const update = (patch: Partial<typeof state>) => { Object.assign(state, patch); o.changed() }
   const serverNow = () => now() + offset
   const call = <T>(route: string, token: string, body?: object) => o.request(route, token, body) as Promise<T>
-  const publishSession = (c: Connection | null) => o.sessionChanged?.(c ? { mode: c.mode, token: c.token } : null)
+  const publishSession = (c: Connection | null) => {
+    state.voiceAvailable = c?.voice === true
+    o.sessionChanged?.(c ? { mode: c.mode, token: c.token } : null)
+  }
   const attempt = () => {
     if (inFlight || state.busy) return false
     inFlight = true
@@ -140,7 +143,7 @@ export function createPersonalClient(o: {
     if (actual !== mode || typeof raw.token !== 'string' || !raw.token) throw new Error()
     return {
       key: null, apiKey: null, token: raw.token, resumeToken: typeof raw.resumeToken === 'string' ? raw.resumeToken : '',
-      mode, fullEngine: raw.fullEngine === true && mode === 'personal', relayIp: typeof raw.relayIp === 'string' ? raw.relayIp : '',
+      mode, voice: raw.voice === true, fullEngine: raw.fullEngine === true && mode === 'personal', relayIp: typeof raw.relayIp === 'string' ? raw.relayIp : '',
     }
   }
 

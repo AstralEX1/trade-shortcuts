@@ -120,7 +120,7 @@ export function createApiHandler(d: ApiDependencies, scope?: { active(): boolean
 
     try {
       active()
-      if (scope && !scope.fullEngine && (path === '/api/command' || path === '/api/voice')) throw new HttpError(404, 'Not found')
+      if (scope && !scope.fullEngine && (path === '/api/command' || (path === '/api/voice' && !d.transcribe))) throw new HttpError(404, 'Not found')
       const route = `${req.method} ${path}`
       const num = (name: string) => (url.searchParams.has(name) ? Number(url.searchParams.get(name)) : undefined)
 
@@ -187,15 +187,17 @@ export function createApiHandler(d: ApiDependencies, scope?: { active(): boolean
         if (!d.transcribe) throw new HttpError(503, 'Voice is off: set OPENAI_API_KEY on the server')
         const pcm = await readBody(req, MAX_VOICE)
         if (pcm.length < MIN_VOICE) throw new HttpError(400, 'Too short')
+        active()
         if (!loud(pcm)) return send(res, 200, { heard: '', answer: null, close: null })
         let heard: string
         try {
           heard = await d.transcribe(pcm)
         } catch (e) {
-          throw new HttpError(502, `Transcription failed: ${(e as Error).message}`)
+          throw new HttpError(502, scope ? 'Transcription failed' : `Transcription failed: ${(e as Error).message}`)
         }
         // yes/no answers the card. close is a phrase from the position list or a position; the card still has to be confirmed.
-        return send(res, 200, { heard, answer: answerOf(heard), close: closeIntent(heard) })
+        active()
+        return send(res, 200, { heard, answer: answerOf(heard), close: scope && !scope.fullEngine ? null : closeIntent(heard) })
       }
       if (route === 'POST /api/command') {
         const b = await json(req)

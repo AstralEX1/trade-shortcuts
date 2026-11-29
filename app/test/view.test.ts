@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { keepExpired, screen, tipsShown, lensWhy, previewText, alignRight, fit, iconOf, pnlText, sizeText, INNER_PX, type Outcome, type Screen, type View } from '../src/view.ts'
+import { voiceConfirmable, keepExpired, screen, tipsShown, lensWhy, previewText, alignRight, fit, iconOf, pnlText, sizeText, INNER_PX, type Outcome, type Screen, type View } from '../src/view.ts'
 import { getTextWidth } from '@evenrealities/pretext'
 import type { Execution, ExecutionStatus, Position, Proposal, ServerState, Terms } from '../../server/src/types.ts'
 import type { ConditionType } from '../../server/src/registry.ts'
@@ -598,4 +598,14 @@ test('result: a reviewed exposure-increasing order retains its review frame thro
     assert.equal(after.key, before.key)
     assert.equal(after.card, null)
   }
+})
+
+
+test('voice confirmation never bypasses exposure review, picks, stale data or notice-only cards', () => {
+  assert.equal(voiceConfirmable(alertOf()), true)
+  assert.equal(voiceConfirmable(alertOf({ id: 'o1', terms: OPEN }, { positions: [] })), false)
+  assert.equal(voiceConfirmable(alertOf({ id: 'o1', terms: OPEN }, { positions: [] }, { review: 'o1' })), true)
+  assert.equal(voiceConfirmable(alertOf({ id: 'o2', terms: OPEN, picks: { sizes: [100, 200], leverages: [2, 5] } }, { positions: [] }, { review: 'o2' })), false)
+  assert.equal(voiceConfirmable(alertOf({}, { error: 'stale' })), false)
+  assert.equal(voiceConfirmable(result({ execution: exec('FILLED') })), false)
 })

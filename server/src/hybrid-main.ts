@@ -6,6 +6,7 @@ import { createPersonalServer } from './personal-http.ts'
 import { createDemoSigner } from './demo-snapshot.ts'
 import { createStore } from './store.ts'
 import { createBybit } from './bybit.ts'
+import { transcribe } from './stt.ts'
 
 const port = Number(process.env.PERSONAL_PORT ?? 8789)
 const relayIp = process.env.HYBRID_EGRESS_IP
@@ -24,10 +25,11 @@ const root = fileURLToPath(new URL('../data/hybrid-v2/', import.meta.url))
 mkdirSync(root, { recursive: true, mode: 0o700 })
 const store = createStore(join(root, 'sessions.db'))
 const base = 'https://api-testnet.bybit.com'
+const openaiKey = process.env.OPENAI_API_KEY
 const relay = createPersonalServer({
   market: createBybit({ base, key: '', secret: '', readOnly: true }),
   demoReader: key && secret ? createBybit({ base, key, secret, completePrivateReads: true, readOnly: true }) : undefined,
-  store, relayIp, fullEngine: true, demoSigner: key && secret ? createDemoSigner(key, secret, { relayIp }) : undefined,
+  store, relayIp, fullEngine: true, transcribe: openaiKey ? pcm => transcribe(pcm, openaiKey) : undefined, demoSigner: key && secret ? createDemoSigner(key, secret, { relayIp }) : undefined,
   demoWritesEnabled: () => demoWritesEnabled,
   personalWritesEnabled: () => personalWritesEnabled,
   ownerStore: owner => createStore(join(root, 'owners', owner + '.db')),

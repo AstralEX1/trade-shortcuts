@@ -27,7 +27,7 @@ type OwnerFixture = {
   execution: Execution
 }
 
-async function start(t: TestContext, options: { persistentOwners?: boolean } = {}) {
+async function start(t: TestContext, options: { persistentOwners?: boolean; transcribe?: (pcm: Uint8Array) => Promise<string> } = {}) {
   let now = demoSnapshot.observedAt
   const root = createStore(':memory:', () => now)
   const ownerDir = options.persistentOwners ? mkdtempSync(join(tmpdir(), 'trade-shortcuts-hybrid-owners-')) : undefined
@@ -78,7 +78,7 @@ async function start(t: TestContext, options: { persistentOwners?: boolean } = {
   }
   let demoReads = 0
   const server = createPersonalServer({ store: root, clock: () => now,
-    demoSnapshot: async () => { demoReads++; return { ...demoSnapshot, observedAt: now } }, transmit, ownerStore })
+    demoSnapshot: async () => { demoReads++; return { ...demoSnapshot, observedAt: now } }, transmit, ownerStore, transcribe: options.transcribe })
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
   t.after(async () => {
     await new Promise<void>(resolve => server.close(() => resolve()))
@@ -90,8 +90,8 @@ async function start(t: TestContext, options: { persistentOwners?: boolean } = {
   const call = async (method: string, path: string, body?: unknown, token = '') => {
     const res = await fetch(base + path, {
       method,
-      headers: { ...(body !== undefined ? { 'content-type': 'application/json' } : {}), ...(token ? { authorization: `Bearer ${token}` } : {}) },
-      body: body === undefined ? undefined : JSON.stringify(body),
+      headers: { ...(body !== undefined ? { 'content-type': body instanceof Uint8Array ? 'application/octet-stream' : 'application/json' } : {}), ...(token ? { authorization: `Bearer ${token}` } : {}) },
+      body: body === undefined ? undefined : body instanceof Uint8Array ? body as BodyInit : JSON.stringify(body),
     })
     const text = await res.text()
     return { status: res.status, body: text ? JSON.parse(text) as ResponseBody : null }
@@ -219,4 +219,27 @@ test('aggregate monitoring bursts leave the reconciliation lane available', asyn
   assert.equal((await call('GET', '/api/v1/personal/history', undefined, b)).status, 200)
   setNow(demoSnapshot.observedAt + 5000)
   assert.equal((await monitor(b)).status, 200)
+})
+
+
+test('Hybrid voice is authenticated, bounded, silent-safe and cannot submit exchange writes', async t => {
+  let transcriptions = 0
+  const { call, exchangeRequests } = await start(t, { transcribe: async () => { transcriptions++; return 'Да.' } })
+  const lease = (await call('POST', '/api/v1/personal/session', { mode: 'demo' })).body as Record<string, any>
+  assert.equal(lease.voice, true)
+  const pcm = new Uint8Array(9600)
+  new Int16Array(pcm.buffer).fill(2000)
+  const voice = '/api/v1/owner/voice'
+  assert.equal((await call('POST', voice, pcm)).status, 404)
+  assert.equal((await call('POST', voice, pcm, lease.token)).status, 404)
+  assert.equal((await call('POST', '/api/v1/personal/demo', {}, lease.token)).status, 200)
+  assert.deepEqual((await call('POST', voice, new Uint8Array(9600), lease.token)).body, { heard: '', answer: null, close: null })
+  assert.equal(transcriptions, 0)
+  const answer = await call('POST', voice, pcm, lease.token)
+  assert.equal(answer.status, 200)
+  assert.deepEqual(answer.body, { heard: 'Да.', answer: 'yes', close: null })
+  assert.equal(transcriptions, 1)
+  assert.deepEqual(exchangeRequests, [])
+  assert.equal((await call('POST', '/api/v1/personal/disconnect', {}, lease.token)).status, 200)
+  assert.equal((await call('POST', voice, pcm, lease.token)).status, 404)
 })

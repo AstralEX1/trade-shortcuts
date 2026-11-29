@@ -360,7 +360,7 @@ function detail(p: Position, at: number, total: number, v: View): Screen {
 const TAP: Record<Choice, string> = { dismiss: 'tap: dismiss', confirm: 'tap: confirm', ok: 'tap: OK', review: 'tap: review', close: 'tap: close', pick: 'tap: pick', 'ack-glasses-test': 'tap: OK' }
 
 export function personalScreen(o: {
-  review: PersonalReview | null; cursor: View['cursor']; status: string; mode?: 'personal' | 'demo' | null; demoWritable?: boolean
+  review: PersonalReview | null; cursor: View['cursor']; status: string; mode?: 'personal' | 'demo' | null; demoWritable?: boolean; voice?: string
 }): Screen {
   if (o.mode === 'demo' && !o.review) return {
     layout: 'quiet', key: 'demo', text: { top: 'Demo',
@@ -381,8 +381,10 @@ export function personalScreen(o: {
     head: { who: `${coin(p.symbol)} ${sideWord(p.side)}`, why: card.rule ? lensWhy(card.rule.reason) : 'Market close', queue: '' },
     labels: ['Dismiss', `Close ${card.closePercent ?? '100'}% · ${qty} ${coin(p.symbol)}`], choices: ['dismiss', 'confirm'],
     hint: at => at ? `${TAP.confirm} · market · max ${PERSONAL_SLIPPAGE}% worse price` : `swipe: choose · ${TAP.dismiss}`,
-  }, { cursor: o.cursor })
+  }, { cursor: o.cursor, voice: o.voice })
 }
+
+export const voiceConfirmable = (sc: Screen) => sc.choices.includes('confirm') && !sc.card?.picks
 
 function framed(o: { layout: 'alert' | 'review'; key: string; head: Record<string, string>; labels: string[]; choices: Choice[]; icon: IconName; card: Proposal | null; hint: (at: number) => string }, v: Pick<View, 'cursor' | 'voice'>): Screen {
   const at = v.cursor?.key === o.key ? Math.min(v.cursor.at, o.labels.length - 1) : 0 // Dismiss first: a stray tap must not trade

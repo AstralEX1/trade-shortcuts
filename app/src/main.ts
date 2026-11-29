@@ -15,7 +15,7 @@ import {
 } from '@evenrealities/even_hub_sdk'
 import type { Candle, ExecutionStatus, Proposal, ServerState } from '../../server/src/types.ts'
 import type { Command } from '../../server/src/session.ts'
-import { CARD_SETTLE_MS, keepExpired, previewText, screen, personalScreen, rankPositions, clampFocus, type Layout, type Outcome, type RenderedAlert, type Screen } from './view.ts'
+import { CARD_SETTLE_MS, keepExpired, previewText, screen, personalScreen, voiceConfirmable, rankPositions, clampFocus, type Layout, type Outcome, type RenderedAlert, type Screen } from './view.ts'
 import * as api from './api.ts'
 import { png, svg, chartPng, titlePng, type IconName } from './icons.ts'
 import { coin } from '../../server/src/format.ts'
@@ -23,6 +23,7 @@ import { startPhonePage } from './phone/index.ts'
 import { enableGlassesTest } from './phone/settings.ts'
 import { LIFECYCLE, createDedupe, exitStep, personalHostStep, type Exit } from './lifecycle.ts'
 import { WearTracker } from './wear.ts'
+import type { PersonalReview } from '../../shared/personal-wire.ts'
 import { createPersonalClient, personalRequest } from './personal-client.ts'
 import { mountPersonalDirectPhone, mountPersonalPhone, personalStatus } from './personal-phone.ts'
 
@@ -68,12 +69,14 @@ let detailOpen = false
 let positionsOpen = false
 let lastSwipe = 0
 let blinked = ''
+let voiceAskedKey = ''
 let listenEnds = 0
 let listenMs = LISTEN_MS
 /** What the open mic is for. A card answers yes or no. Close is Speak on the list or a position. */
-type Listen = { kind: 'card'; id: string } | { kind: 'close' }
+type VoiceTarget = ({ kind: 'engine'; card: Proposal } | { kind: 'bounded'; card: PersonalReview }) & { key: string; epoch: number }
+type Listen = { kind: 'card'; target: VoiceTarget } | { kind: 'close' }
 let listening: Listen | null = null
-let countdown: { card: Proposal; ends: number } | null = null
+let countdown: { target: VoiceTarget; ends: number; cancelChecked: boolean } | null = null
 let countdownTimer: ReturnType<typeof setInterval> | undefined
 let bridge: EvenAppBridge | null = null
 let exiting: Exit = 'none'
@@ -102,7 +105,7 @@ let cursor = { key: '', at: 0 }
 let mic: 'off' | 'starting' | 'on' | 'stopping' | 'sending' = 'off'
 let micAttempt = 0
 // Foreground events also describe the system menu overlay. WebView visibility owns background audio.
-const canUseVoice = () => !document.hidden && !quit && wear.inUse
+const canUseVoice = () => !document.hidden && !quit && wear.inUse && exiting === 'none' && (!personal || (personalHostVisible && personalWindowVisible))
 let audio: Uint8Array[] = []
 let listenTimer: ReturnType<typeof setTimeout> | undefined
 let voiceNote = { text: '', until: 0 }
@@ -111,7 +114,7 @@ const pausedMin = () => Math.max(0, Math.ceil((pausedUntil - Date.now()) / 60_00
 /** The server has no speech key. The phone status line uses this. */
 const noVoice = () => state?.voice === false
 /** The mic may open: the server can transcribe, and voice answers are on. Speak uses the same switch. */
-const speakOn = () => !personalMode && !import.meta.env.TRADE_SHORTCUTS_SANDBOX && !noVoice() && api.voiceAnswersOn()
+const speakOn = () => !import.meta.env.TRADE_SHORTCUTS_SANDBOX && api.voiceAnswersOn() && (personal ? personal.state.voiceAvailable && (!fullPersonal() || state?.voice === true) : !noVoice())
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms))
 const CALL_MS = 3000 // a BLE reply can get lost; without a cap one lost reply froze the lens for good
 /** A bridge call that does not answer in time counts as failed, so the next draw can try again. */
@@ -224,6 +227,7 @@ const personal = personalMode ? createPersonalClient({
   request: personalRequest(api.DEFAULT_SERVER),
   foreground: () => personalHostVisible && exiting === 'none' && personalWindowVisible && !document.hidden && !quit,
   sessionChanged: session => {
+    void interruptVoice(); voiceAskedKey='';
     state=null;outcome=null;execId='';review='';pick=undefined;hide='';cursor={key:'',at:0};detailOpen=false;positionsOpen=false
     if(session) api.setOwnerSession(api.DEFAULT_SERVER,session.token); else api.clearOwnerSession()
   },
@@ -235,7 +239,7 @@ const current = () => {
     const { review, snapshot, history, busy, message, lastProposalId, monitoringPaused } = personal.state
     const receipt = history.find(row => row.proposalId === lastProposalId)
     return personalScreen({ review, cursor, mode: personal.state.mode, demoWritable: snapshot?.canTrade,
-      status: busy ? 'Checking Testnet…' : receipt ? personalStatus(receipt) : monitoringPaused ? 'Private monitoring paused' : message })
+      status: busy ? 'Checking Testnet…' : receipt ? personalStatus(receipt) : monitoringPaused ? 'Private monitoring paused' : message, voice: voiceText() })
   }
   return screen(state, {
     offline, voice: voiceText(), pausedMin: pausedMin(), focus: focusIndex(), detail: detailOpen, needToken, hints: api.hintsOn(), now: Date.now(),
@@ -402,9 +406,8 @@ async function draw() {
         if (sc.layout === 'alert' && sc.card && sc.card.id !== blinked) {
           blinked = sc.card.id // once per alert
           await blink(want.who)
-          // only an alert with an action asks; an Open with picks needs its size and leverage chosen by hand
-          if (sc.choices.length > 1 && !sc.card.picks && speakOn()) void startListening(LISTEN_MS, { kind: 'card', id: sc.card.id })
         }
+        maybeListen(sc)
         continue
       }
       // Blanks first: a row that moves between the loss and gain boxes never shows twice, even for one update.
@@ -425,6 +428,7 @@ async function draw() {
       if (sc.title && sc.title !== shownTitle) await sendTitle(sc.title)
       if (sc.pnl && sc.pnl !== shownPnl) await sendPnl(sc.pnl)
       if (sc.chart) await sendChart(sc.chart)
+      maybeListen(sc)
     } while (redraw)
   } catch {
     // a failed or unanswered BLE call: `shown` and `page` keep what is known, so the next poll sends the rest again
@@ -488,6 +492,32 @@ async function poll(force = false) {
   await draw()
 }
 
+function voiceTarget(sc = current()): VoiceTarget | null {
+  if (!voiceConfirmable(sc) || !canUseVoice() || !speakOn() || page !== pageKey(sc)) return null
+  const want = boxText(sc)
+  if (Object.entries(want).some(([key, value]) => key !== 'hint' && shown[key] !== value)) return null
+  const epoch = api.sessionEpoch()
+  if (sc.card?.status === 'PENDING' && sc.card.expiresAt > (personal?.serverNow() ?? Date.now())) return { kind: 'engine', card: sc.card, key: sc.key, epoch }
+  const card = personal?.state.review
+  if (card && !fullPersonal() && sc.key === 'personal:' + card.id && !personal!.state.busy && card.expiresAt > personal!.serverNow()) return { kind: 'bounded', card, key: sc.key, epoch }
+  return null
+}
+
+function sameVoiceTarget(a: VoiceTarget, b: VoiceTarget | null) {
+  if (!b || a.kind !== b.kind || a.key !== b.key || a.epoch !== b.epoch || a.card.id !== b.card.id) return false
+  return a.kind === 'bounded' ? a.card === b.card : JSON.stringify(a.card) === JSON.stringify(b.card)
+}
+
+function maybeListen(sc: Screen) {
+  if (mic !== 'off' || countdown) return
+  const target = voiceTarget(sc)
+  if (!target) return
+  const key = target.epoch + ':' + target.key
+  if (voiceAskedKey === key) return
+  voiceAskedKey = key
+  void startListening(LISTEN_MS, { kind: 'card', target })
+}
+
 async function startListening(ms: number, target: Listen) {
   if (!bridge || mic !== 'off' || !canUseVoice() || !speakOn()) return
   mic = 'starting'
@@ -499,6 +529,7 @@ async function startListening(ms: number, target: Listen) {
   if (attempt !== micAttempt) return
   if (!ok) {
     await stopListening('Microphone unavailable')
+    if (countdown) stopCountdown('Microphone unavailable · nothing sent')
   } else {
     mic = 'on'
     listenEnds = Date.now() + ms
@@ -544,14 +575,17 @@ async function sendVoice() {
     try {
       r = await api.voice(pcm)
       if (attempt !== micAttempt) return
+      if (countdown) countdown.cancelChecked = true
       note('', 0)
     } catch (e) {
       if (attempt !== micAttempt) return
+      if (countdown) return stopCountdown('Voice unavailable · nothing sent')
       note(`Voice: ${(e as Error).message}`)
     }
   }
   mic = 'off'
   listening = null
+  if (countdown && !countdown.cancelChecked) return stopCountdown('Voice check unavailable · nothing sent')
   if (r && target && canUseVoice()) await onTranscript(target, r)
   else if (target?.kind === 'close' && pcm.length < MIN_AUDIO_BYTES) note('Heard nothing · say close')
   return poll()
@@ -606,37 +640,41 @@ function onSpokenClose(r: VoiceReply) {
 
 /** Speak handles commands. An alert answer belongs to the card that opened its mic. */
 async function onTranscript(target: Listen, r: VoiceReply) {
-  const open = current()
   if (target.kind === 'close') {
-    if (open.layout === 'alert' && open.card && r.answer) return onAnswer(open.card.id, r)
+    if (current().card || personal?.state.review) return
     return onSpokenClose(r)
   }
-  return onAnswer(target.id, r)
+  return onAnswer(target.target, r)
 }
 
 /** A spoken answer, for the alert the mic opened for; a gesture since then already answered it. */
-async function onAnswer(cardId: string, r: VoiceReply) {
-  if (countdown) return r.answer === 'no' ? stopCountdown() : undefined // a yes while counting changes nothing
-  const sc = current()
-  if (sc.layout !== 'alert' || sc.card?.id !== cardId) return
-  if (r.answer === 'no') return dismissCard(sc.card)
-  if (r.answer === 'yes' && sc.choices.length > 1 && !sc.card.picks) return startCountdown(sc.card) // stale data offers only Dismiss: yes does nothing
+async function onAnswer(target: VoiceTarget, r: VoiceReply) {
+  if (!sameVoiceTarget(target, voiceTarget())) {
+    if (countdown) return stopCountdown('Review ended · nothing sent')
+    return
+  }
+  if (countdown) return r.answer === 'no' ? stopCountdown() : undefined
+  if (r.answer === 'no') {
+    return target.kind === 'engine' ? dismissCard(target.card) : personal!.choose(target.card, 'dismiss')
+  }
+  if (r.answer === 'yes') return startCountdown(target)
   note(r.heard ? `Heard "${r.heard}" · tap to answer` : 'Heard nothing · tap to answer')
 }
 
-function startCountdown(card: Proposal) {
-  countdown = { card, ends: Date.now() + COUNTDOWN_MS }
+function startCountdown(target: VoiceTarget) {
+  countdown = { target, ends: Date.now() + COUNTDOWN_MS, cancelChecked: false }
   clearInterval(countdownTimer)
   countdownTimer = setInterval(() => {
     if (!countdown) return
-    if (!canUseVoice()) return interruptVoice()
-    if (current().card?.id !== card.id) return stopCountdown('') // expired, replaced or answered elsewhere: nothing goes out
-    if (Date.now() < countdown.ends || mic !== 'off') return void draw() // a "no" still on its way wins
+    if (!sameVoiceTarget(target, voiceTarget())) return stopCountdown('Review ended · nothing sent')
+    if (Date.now() < countdown.ends || mic !== 'off') return void draw()
+    if (!countdown.cancelChecked) return stopCountdown('Voice check unavailable · nothing sent')
     countdown = null
     clearInterval(countdownTimer)
-    void confirmCard(card, micAttempt)
+    if (target.kind === 'engine') void confirmCard(target.card, micAttempt)
+    else if (personal && canUseVoice()) void personal.choose(target.card, 'confirm')
   }, 250)
-  void startListening(COUNTDOWN_LISTEN_MS, { kind: 'card', id: card.id })
+  void startListening(COUNTDOWN_LISTEN_MS, { kind: 'card', target })
   return draw()
 }
 
@@ -679,12 +717,17 @@ async function onMenu(id?: number) {
 type HubEvent = Parameters<Parameters<EvenAppBridge['onEvenHubEvent']>[0]>[0]
 
 async function onPersonalEvent(event: HubEvent) {
-  if (!personal || event.audioEvent) return
+  if (!personal) return
+  if (event.audioEvent) {
+    if (canUseVoice() && (mic === 'starting' || mic === 'on')) audio.push(event.audioEvent.audioPcm)
+    return
+  }
   const types = [eventTypeOf(event.sysEvent), eventTypeOf(event.textEvent)]
   const is = (type: OsEventTypeList) => types.includes(type)
   const life = [...LIFECYCLE, OsEventTypeList.ABNORMAL_EXIT_EVENT].find(is)
   if (life !== undefined) {
     if (repeated(life, Date.now())) return
+    void interruptVoice()
     const step = personalHostStep(exiting, life)
     exiting = step.next
     personalHostVisible = step.foreground
@@ -696,6 +739,13 @@ async function onPersonalEvent(event: HubEvent) {
     return
   }
   if (!personalHostVisible || exiting !== 'none' || !personalWindowVisible || document.hidden || quit || !wear.inUse) return
+  const gesture = [OsEventTypeList.CLICK_EVENT, OsEventTypeList.DOUBLE_CLICK_EVENT, OsEventTypeList.SCROLL_TOP_EVENT, OsEventTypeList.SCROLL_BOTTOM_EVENT].some(is)
+  if ((gesture || event.menuItemClickEvent) && countdown) return stopCountdown()
+  if (gesture || event.menuItemClickEvent) {
+    const closeListen = listening?.kind === 'close' && mic !== 'off'
+    void stopListening('')
+    if (closeListen) return
+  }
   const sc = current()
   if (!page || page !== pageKey(sc) || drawing || personal.state.busy || Date.now() - pageSince < CARD_SETTLE_MS) return
   if (event.menuItemClickEvent) {
@@ -1030,7 +1080,7 @@ async function startGlasses() {
   bridge.onEvenHubEvent(e => void onEvent(e))
   bridge.onDeviceStatusChanged(async s => {
     if (personal) {
-      if (!wear.update(s)) personal.invalidate()
+      if (!wear.update(s)) { void interruptVoice(); personal.invalidate() }
       if (wear.inUse && !page && s.connectType === 'connected') await openLens(b)
       updatePersonalPhone()
       return
@@ -1045,7 +1095,7 @@ async function startGlasses() {
   const status = (await call(() => b.getDeviceInfo()).catch(() => null))?.status
   if (status) {
     const inUse = wear.update(status)
-    if (!inUse) personal ? personal.invalidate() : void interruptVoice()
+    if (!inUse) { void interruptVoice(); personal?.invalidate() }
     else if (!page && status.connectType === 'connected') await openLens(b)
     if (personal) updatePersonalPhone()
   }
@@ -1054,9 +1104,9 @@ async function startGlasses() {
 if (import.meta.env.MODE === 'personal-direct') {
   mountPersonalDirectPhone($('phone'))
 } else if (personal) {
-  document.addEventListener('visibilitychange', () => { if (document.hidden) personal.invalidate() })
-  window.addEventListener('pagehide', () => personal.invalidate())
-  window.addEventListener('blur', () => { personalWindowVisible = false; personal.invalidate() })
+  document.addEventListener('visibilitychange', () => { if (document.hidden) { void interruptVoice(); personal.invalidate() } })
+  window.addEventListener('pagehide', () => { void interruptVoice(); personal.invalidate() })
+  window.addEventListener('blur', () => { personalWindowVisible = false; void interruptVoice(); personal.invalidate() })
   window.addEventListener('focus', () => { personalWindowVisible = true })
   startPhonePage({
     root: $('phone'), settingsReady: Promise.resolve(), onConnect: () => {}, onDisplayChange: () => {},
