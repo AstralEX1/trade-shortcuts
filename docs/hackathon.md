@@ -8,8 +8,16 @@ Trade Shortcuts lets derivatives traders define conditional rules on a phone and
 - [Hosted G2 judge walkthrough](judge-testing.md#try-on-your-g2)
 - [Official Even Hub Simulator (no glasses required)](judge-testing.md#try-in-even-hub-simulator)
 - [Browser demo](https://tradeshortcuts.xyz/sandbox/#liquidation)
-- [Pitch](https://x.com/AstralEX163/status/2126603447172841705) and [paper demo clip](../assets/demo.mp4) (maintainer must verify the submitted video is at most three minutes)
+- [Pitch](https://x.com/AstralEX163/status/2126603447172841705) and [paper demo clip](https://github.com/AstralEX1/trade-shortcuts/blob/43f385f549d7c32e133f1b363bc7e22db40c5472/assets/demo.mp4) (maintainer must verify the submitted video is at most three minutes)
 - Optional EHPK: build from the reviewed source with the actual hosted HTTPS origin; verify the published Beta package ID, version and tester membership separately.
+
+## Submission verification
+
+- [ ] Confirm the public repository and current setup instructions are accessible to a signed-out reviewer.
+- [ ] Verify the submitted demo video plays and is no longer than three minutes.
+- [ ] Submit the short project description and up to five API feature requests below.
+- [ ] Confirm the actual HTTPS relay, current Beta invitation and prepared Testnet account before the hosted judge test.
+- [ ] Verify the browser and official simulator walkthroughs separately; simulated evidence is not proof of installed hardware or live Testnet execution.
 
 ## Suggested API feature requests
 

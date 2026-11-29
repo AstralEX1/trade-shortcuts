@@ -22,13 +22,13 @@ Acknowledged is not filled. If the outcome is unknown, do not retry; ask the mai
 With Node.js 22.18+ installed, clone the repository and launch Hybrid Testnet:
 
 ```sh
-git clone https://github.com/AstralEX1/trade-shortcuts.git && cd trade-shortcuts
+git clone --depth 1 https://github.com/AstralEX1/trade-shortcuts.git && cd trade-shortcuts
 npm run demo -- --hybrid https://your-approved-relay.example
 ```
 
 Replace the placeholder with the maintainer's approved HTTPS relay. For a local relay use `npm run demo` (Try Demo requires protected operator Testnet credentials in the local server environment). In the simulator **Browser** window choose **Connect Bybit Testnet** with a disposable Testnet API key and secret, or **Try Demo** for the shared server account. No Paper mode is selected automatically. The **Glasses Display** first shows connection guidance, then the positions list. Shared Demo positions are read-only except for the existing bounded BTC close review; prepare positions in Bybit Testnet before the trial. No positions are opened automatically.
 
-For the offline exchange walkthrough, explicitly run `npm run demo -- --paper`. It starts with three simulated positions (BTC, ETH, SOL). Use **Down → Click** on the BTC liquidation alert, and check the result in Glasses Display and phone History. [Even Hub Simulator](https://hub.evenrealities.com/docs/test/simulator)
+If the approved relay or Testnet account is unavailable, use the isolated paper walkthrough rather than the live judge path. For the offline exchange walkthrough, explicitly run `npm run demo -- --paper`. It starts with three simulated positions (BTC, ETH, SOL). Use **Down → Click** on the BTC liquidation alert, and check the result in Glasses Display and phone History. [Even Hub Simulator](https://hub.evenrealities.com/docs/test/simulator)
 
 ## Developer fallback (paper only)
 
@@ -41,7 +41,7 @@ You need a phone paired with your G2, a computer with [Node.js 22.18+](https://n
 **1. Run this in a terminal**
 
 ```sh
-git clone https://github.com/AstralEX1/trade-shortcuts.git && cd trade-shortcuts && npm run demo -- --qr
+git clone --depth 1 https://github.com/AstralEX1/trade-shortcuts.git && cd trade-shortcuts && npm run demo -- --qr
 ```
 
 Already cloned? Run `npm run demo -- --qr` in your checkout. The command installs dependencies on the first run and prints a QR code. The demo starts with a fresh paper account and needs no Bybit account, keys, or token entry.

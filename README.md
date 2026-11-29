@@ -24,20 +24,20 @@ No account, credentials, installation or funds are needed. The [hosted phone app
 <table>
 <tr><th>Shortcuts</th><th>Rule editor</th><th>History</th></tr>
 <tr>
-<td><img src="assets/phone-shortcuts.png" width="190" alt="Shortcut list"></td>
-<td><img src="assets/phone-editor.png" width="190" alt="Rule editor"></td>
-<td><img src="assets/phone-history.png" width="190" alt="Execution history"></td>
+<td><img src="https://raw.githubusercontent.com/AstralEX1/trade-shortcuts/43f385f549d7c32e133f1b363bc7e22db40c5472/assets/phone-shortcuts.png" width="190" alt="Shortcut list"></td>
+<td><img src="https://raw.githubusercontent.com/AstralEX1/trade-shortcuts/43f385f549d7c32e133f1b363bc7e22db40c5472/assets/phone-editor.png" width="190" alt="Rule editor"></td>
+<td><img src="https://raw.githubusercontent.com/AstralEX1/trade-shortcuts/43f385f549d7c32e133f1b363bc7e22db40c5472/assets/phone-history.png" width="190" alt="Execution history"></td>
 </tr>
-<tr><td colspan="3" align="center"><img src="assets/lens-alert.jpg" width="376" alt="G2 liquidation alert"> <img src="assets/lens-fill.jpg" width="376" alt="G2 paper fill"></td></tr>
+<tr><td colspan="3" align="center"><img src="https://raw.githubusercontent.com/AstralEX1/trade-shortcuts/43f385f549d7c32e133f1b363bc7e22db40c5472/assets/lens-alert.jpg" width="376" alt="G2 liquidation alert"> <img src="https://raw.githubusercontent.com/AstralEX1/trade-shortcuts/43f385f549d7c32e133f1b363bc7e22db40c5472/assets/lens-fill.jpg" width="376" alt="G2 paper fill"></td></tr>
 </table>
 
-Screens from the existing phone and Even Hub paper-simulator experience. [Demo clip](assets/demo.mp4).
+Screens from the existing phone and Even Hub paper-simulator experience. [Demo clip](https://github.com/AstralEX1/trade-shortcuts/blob/43f385f549d7c32e133f1b363bc7e22db40c5472/assets/demo.mp4).
 
-## Architecture · Hybrid Lite
+## Architecture
 
-![Trade Shortcuts Hybrid Lite architecture: Even G2, phone-local signing, Cloud rule engine and Bybit Testnet](assets/hybrid-lite.svg)
+![Trade Shortcuts Hybrid Lite architecture: Even G2, phone-local signing, Cloud rule engine and Bybit Testnet](https://raw.githubusercontent.com/AstralEX1/trade-shortcuts/43f385f549d7c32e133f1b363bc7e22db40c5472/assets/hybrid-lite.svg)
 
-Hybrid Testnet keeps the Personal API secret on the phone. Cloud processes account and market data, evaluates rules, relays signed requests and records execution evidence. Every trade requires explicit confirmation; Demo uses a separate operator-owned Testnet key. The paper browser demo is isolated and simulated.
+The Hybrid Testnet architecture keeps the Personal API secret on the phone. Cloud processes account and market data, evaluates rules, relays signed requests and records execution evidence. Every trade requires explicit confirmation; Demo uses a separate operator-owned Testnet key. The paper browser demo is isolated and simulated.
 
 | Mode | Availability |
 | --- | --- |
@@ -51,6 +51,6 @@ Personal uses the original rule engine, editor, proposal review and History. Dem
 
 Even Hub SDK · TypeScript · Node.js · SQLite · Vite · React / Base UI.
 
-Built for the [Heads Up Hackathon](https://dorahacks.io/hackathon/even-realities/detail), Exchanges & Stocks track (Bybit). [Submission checklist](docs/hackathon.md). Demo video: [pitch](https://x.com/AstralEX163/status/2126603447172841705) / [paper demo clip](assets/demo.mp4). The public Git history records no commits before November 23, 2026; third-party SDKs and libraries pre-existed the event. No funds are held by Trade Shortcuts.
+Built for the [Heads Up Hackathon](https://dorahacks.io/hackathon/even-realities/detail), Exchanges & Stocks track (Bybit). [Submission checklist](docs/hackathon.md). Demo video: [pitch](https://x.com/AstralEX163/status/2126603447172841705) / [paper demo clip](https://github.com/AstralEX1/trade-shortcuts/blob/43f385f549d7c32e133f1b363bc7e22db40c5472/assets/demo.mp4). The public Git history records no commits before November 23, 2026; third-party SDKs and libraries pre-existed the event. No funds are held by Trade Shortcuts.
 
 [MIT License](LICENSE) · [Privacy policy](https://tradeshortcuts.xyz/privacy.html)
