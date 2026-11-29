@@ -28,8 +28,9 @@ test('broker never requests a write without an exact active grant, and never off
     await assert.rejects(b.request({...r,params:{...r.params,qty:'0.2'}}))
     return b.request(r)
   })
-  await Promise.resolve();await Promise.resolve()
-  const [job]=b.take()
+  let job = b.take()[0]
+  for(let i=0; !job && i<20; i++){ await new Promise<void>(resolve=>setImmediate(resolve)); job=b.take()[0] }
+  assert.ok(job)
   assert.equal(job.proposalId,p.id)
   assert.deepEqual(b.take(),[])
   await b.reply(job.id,{})
