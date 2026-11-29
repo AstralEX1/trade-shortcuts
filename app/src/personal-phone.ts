@@ -34,19 +34,24 @@ async function diagnostics() {
 }
 
 export function mountPersonalPhone(root: HTMLElement, client: ReturnType<typeof createPersonalClient>, glassesReady: () => boolean, historyRoot: HTMLElement) {
-  const info = h('p', { class: 'footnote', role: 'status', id: 'personal-diagnostics' }, 'Checking local Web Crypto…')
+  const info = h('p', { class: 'footnote', role: 'status', id: 'personal-diagnostics', hidden: true })
   const message = h('p', { class: 'footnote', role: 'status', id: 'personal-status' })
   const account = h('p', { class: 'footnote', id: 'personal-account' })
   const key = h('input', { id: 'personal-key', class: 'row__input', type: 'text', autocomplete: 'off',
     autocapitalize: 'none', autocorrect: 'off', spellcheck: 'false', maxlength: 128, disabled: true })
   const secret = h('input', { id: 'personal-secret', class: 'row__input', type: 'password', autocomplete: 'off', maxlength: 256, disabled: true })
+  const chooseTestnet = h('button', { id: 'personal-choose-testnet', class: 'pill-btn pill-btn--accent', type: 'button', 'aria-controls': 'personal-api-form', 'aria-expanded': 'false' }, 'Connect Bybit Testnet')
   const connect = h('button', { id: 'personal-connect', class: 'pill-btn pill-btn--accent', type: 'submit', disabled: true }, 'Connect Bybit Testnet')
   const demo = h('button', { id: 'personal-demo', class: 'pill-btn pill-btn--outline', type: 'button', disabled: true, 'aria-label': 'Try Demo using the shared Testnet account' }, 'Try Demo')
   const replace = h('button', { id: 'personal-replace', class: 'pill-btn', type: 'button', hidden: true, disabled: true }, 'Replace previous signer')
-  const form = h('form', { class: 'group', autocomplete: 'off' },
+  const choices = h('div', { class: 'personal-onboarding-actions' }, chooseTestnet, demo)
+  const apiGuide = h('a', { class: 'personal-api-guide', href: 'https://www.bybit.com/en/help-center/article/How-to-Request-Test-Coins-on-Testnet', target: '_blank', rel: 'noopener noreferrer', 'aria-label': 'Get the Bybit Testnet API guide' }, 'Get API')
+  const formActions = h('div', { class: 'personal-onboarding-actions' }, connect, replace)
+  const form = h('form', { id: 'personal-api-form', class: 'group', autocomplete: 'off', hidden: true },
+    apiGuide, info,
     h('label', { class: 'row row--field' }, h('span', {}, 'API Key'), key),
     h('label', { class: 'row row--field' }, h('span', {}, 'API Secret'), secret),
-    h('div', { class: 'personal-onboarding-actions' }, connect, replace, demo))
+    formActions)
   const shortcuts = h('a', { class: 'row--btn', href: '#/', hidden: true }, 'Open Shortcuts')
   const review = h('button', { id: 'personal-review', class: 'row--btn is-accent', type: 'button' }, 'Review close on G2')
   const reconnect = h('button', { class: 'row--btn', type: 'button' }, 'Reconnect session')
@@ -62,7 +67,6 @@ export function mountPersonalPhone(root: HTMLElement, client: ReturnType<typeof 
   const refresh = h('button', { class: 'row--btn', type: 'button', disabled: true }, 'Refresh History')
   const glasses = h('span', { id: 'glasses', class: 'row__value' }, 'Looking for glasses…')
   const clock = h('p', { class: 'footnote' })
-  const guidance = h('p', { class: 'footnote', id: 'personal-guidance' })
   const voice = rowSwitch(api.voiceAnswersOn(), 'hybrid-voice-label', (on, el) => {
     if (el.disabled) return
     api.setVoiceAnswers(on)
@@ -72,11 +76,9 @@ export function mountPersonalPhone(root: HTMLElement, client: ReturnType<typeof 
   const voiceGroup = h('div', { class: 'group', hidden: true }, h('div', { class: 'row row--switch' }, h('span', { id: 'hybrid-voice-label' }, 'Answer alerts by voice'), voice), voiceHelp)
   root.append(
     h('header', { class: 'nav' }, h('h1', { class: 'title-large' }, 'Trade Shortcuts')),
-    info,
     h('div', { class: 'group' }, h('div', { class: 'row' }, h('span', {}, 'Glasses'), glasses)),
-    form, account, guidance, actions, voiceGroup, message, clock,
+    choices, form, account, actions, voiceGroup, message, clock,
     recovery,
-    h('p', { class: 'footnote' }, 'Closing the plugin can end your session. Personal History is tied to the verified Testnet account; Demo History is tied to the guest session. Save the order reference if an outcome is uncertain.'),
     h('h2', { class: 'group-label' }, 'Lens now'),
     h('div', { class: 'lens' }, h('span', { id: 'preview-icon', class: 'lens__icon' }), h('pre', { id: 'preview', class: 'lens__text' })),
   )
@@ -84,16 +86,24 @@ export function mountPersonalPhone(root: HTMLElement, client: ReturnType<typeof 
     h('h2', { class: 'group-label' }, 'Testnet executions'), history, h('div', { class: 'row' }, refresh))
   historyRoot.append(executionPanel)
   let ready = false
+  let apiEntryOpen = false
   let shownHistory: typeof client.state.history | undefined
   const render = () => {
-    const { snapshot, balance, message: text, history: rows, busy, clockOffsetMs, mode, relayIp, monitoringPaused } = client.state
+    const { snapshot, balance, message: text, history: rows, busy, clockOffsetMs, mode, monitoringPaused } = client.state
+    const showApiForm = !snapshot && (mode === 'personal' || (apiEntryOpen && !mode))
+    choices.hidden = !!snapshot || !!mode || apiEntryOpen
+    form.hidden = !showApiForm
+    if (showApiForm && demo.parentElement !== formActions) formActions.append(demo)
+    else if (!showApiForm && !mode && demo.parentElement !== choices) choices.append(demo)
+    chooseTestnet.disabled = busy || !!mode || !!snapshot
+    chooseTestnet.setAttribute('aria-expanded', String(showApiForm))
     connect.disabled = !ready || busy
     key.disabled = connect.disabled
     secret.disabled = connect.disabled
-    demo.disabled = busy || !!mode
+    demo.disabled = busy || !!mode || !!snapshot
+    info.hidden = !showApiForm || ready || !info.textContent
     replace.hidden = !client.state.replaceNeeded
     replace.disabled = !ready || busy
-    form.hidden = !!snapshot
     actions.hidden = !snapshot && !mode
     voiceGroup.hidden = !snapshot
     voice.disabled = !client.state.voiceAvailable
@@ -120,8 +130,6 @@ export function mountPersonalPhone(root: HTMLElement, client: ReturnType<typeof 
       balance ? 'Available ' + balance.available.toLocaleString(undefined, { style: 'currency', currency: 'USD' }) : '',
       !full && 'Position read at ' + new Date(snapshot.observedAt).toLocaleTimeString(),
     ].filter(Boolean).join(' · ') : ''
-    guidance.textContent = full ? 'Create shortcuts on the phone and confirm trades on G2.' : outsideLimit ? 'Position is outside the pilot close limits.' : mode === 'personal'
-      ? 'Shortcuts support liquidation distance and profit/loss → percentage close on G2.' : relayIp ? `Use relay IP for the Testnet key allowlist: ${relayIp}` : ''
     clock.textContent = clockOffsetMs === null ? '' : `Relay clock offset estimate ${clockOffsetMs} ms`
     if (shownHistory !== rows) {
       shownHistory = rows
@@ -134,9 +142,14 @@ export function mountPersonalPhone(root: HTMLElement, client: ReturnType<typeof 
   }
   void diagnostics().then(ok => {
     ready = ok
-    const origin = location.origin === 'null' ? 'opaque origin' : location.protocol === 'https:' ? 'HTTPS origin' : 'local origin'
-    info.textContent = ok ? `Secure context · ${origin} · HMAC and export refusal verified` : 'Personal signer unavailable · Try Demo remains available'
+    info.textContent = ok ? '' : 'Personal Testnet unavailable on this device'
     render()
+  })
+  chooseTestnet.addEventListener('click', () => {
+    if (chooseTestnet.disabled) return
+    apiEntryOpen = true
+    render()
+    key.focus()
   })
   form.addEventListener('submit', e => {
     e.preventDefault()
@@ -159,7 +172,7 @@ export function mountPersonalPhone(root: HTMLElement, client: ReturnType<typeof 
     void client.tryDemo()
   })
   reconnect.addEventListener('click', () => void client.resume())
-  disconnect.addEventListener('click', () => void client.disconnect())
+  disconnect.addEventListener('click', () => { apiEntryOpen = false; void client.disconnect() })
   refresh.addEventListener('click', () => void client.checkHistory())
   recoveryForm.addEventListener('submit', event => {
     event.preventDefault()
