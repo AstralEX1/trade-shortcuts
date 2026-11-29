@@ -362,18 +362,22 @@ const TAP: Record<Choice, string> = { dismiss: 'tap: dismiss', confirm: 'tap: co
 export function personalScreen(o: {
   review: PersonalReview | null; cursor: View['cursor']; status: string; mode?: 'personal' | 'demo' | null; demoWritable?: boolean; voice?: string
   result?: { review: PersonalReview; receipt?: PersonalReceipt; busy: boolean; status: string }
+  demoState?: ServerState | null; focus?: number
 }): Screen {
   if (o.result) return personalResult(o.result, o.cursor)
-  if (o.mode === 'demo' && !o.review) return {
-    layout: 'quiet', key: 'demo', text: { top: 'Demo',
-      risk: o.demoWritable ? fit(o.status || 'Open a review on your phone', INNER_PX.risk) : 'Read-only preview' },
-    tone: { ...TONE }, icon: '', choices: [], at: 0, card: null,
+  if (o.mode === 'demo' && !o.review && o.demoState) {
+    const sc = main({ ...o.demoState, source: 'Shared Testnet', toast: null, toastAlertId: undefined }, { focus: o.focus })
+    return { ...sc, key: 'demo-positions', text: { ...sc.text,
+      hint: fit(o.demoWritable ? 'Review BTC close on phone' : 'Read-only positions', INNER_PX.hint) } }
   }
   const card = o.review
-  if (!card) return {
-    layout: 'quiet', key: 'personal', text: { top: '',
-      risk: fit(o.status || 'Open a review on your phone', INNER_PX.risk) },
-    tone: { ...TONE }, icon: '', choices: [], at: 0, card: null,
+  if (!card) {
+    const status = o.mode === 'demo' ? 'Demo · ' + (o.status || 'Loading Testnet positions…')
+      : o.status || (o.mode === 'personal' ? 'Loading Testnet positions…' : 'Connect Bybit or Try Demo on phone')
+    return {
+      layout: 'quiet', key: o.mode === 'demo' ? 'demo' : 'personal',
+      text: { top: fit(status, INNER_PX.top) }, tone: { ...TONE }, icon: '', choices: [], at: 0, card: null,
+    }
   }
   const p = card.snapshot.position
   const qty = card.closePercent === undefined ? p.qty : personalCloseQty(p, card.closePercent)
