@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { spawn, type ChildProcess } from 'node:child_process'
 import { createHmac } from 'node:crypto'
 import { mkdir, writeFile } from 'node:fs/promises'
+import { createRequire } from 'node:module'
 import type { AddressInfo } from 'node:net'
 import { join, relative, resolve } from 'node:path'
 import { setTimeout as wait } from 'node:timers/promises'
@@ -31,6 +32,7 @@ let orderLinkId = ''
 let executionId = ''
 let reportFill = false
 let personalConnectAttempts = 0
+let leakedFixtureSecret = false
 const reply = (result: unknown) => Response.json({ retCode: 0, result })
 const rows = (list: unknown[]) => reply({ category: 'linear', nextPageCursor: '', list })
 
@@ -237,7 +239,7 @@ try {
   process.env.PERSONAL_PORT = String(port)
   process.env.VITE_TRADE_SHORTCUTS_BACKEND_ORIGIN = ''
   vite = await viteServer({
-    configFile: 'app/vite.config.ts', mode: 'personal', server: { host: '127.0.0.1', port: 5197, strictPort: true },
+    configFile: 'app/vite.config.ts', mode: 'personal', server: { host: '127.0.0.1', port: 5197, strictPort: false },
     plugins: [{
       name: 'personal-test-fixture',
       transformIndexHtml: () => [{ tag: 'script', attrs: { type: 'module' }, children: browserFixture, injectTo: 'body' }],
@@ -253,6 +255,11 @@ try {
   })
   // Drop the first submit reply after the relay has already journaled the unknown outcome.
   relay.prependListener('request', (req, res) => {
+    if (req.method === 'POST') {
+      let body = ''
+      req.on('data', chunk => { body += chunk })
+      req.on('end', () => { leakedFixtureSecret ||= body.includes(secret) })
+    }
     if (req.url === '/api/v1/personal/connect-ticket') personalConnectAttempts++
     if (req.url !== (demoScenario ? '/api/v1/personal/demo-confirm' : '/api/v1/personal/submit')) return
     const finish = res.end.bind(res)
@@ -262,11 +269,17 @@ try {
     }) as typeof res.end
   })
   await vite.listen()
-  simulator = spawn(process.env.PERSONAL_SIM_BIN ?? 'node_modules/.bin/evenhub-simulator',
-    ['http://127.0.0.1:5197/', '--automation-port', String(simPort), '--no-aid'], { stdio: 'ignore' })
+  const webPort = (vite.httpServer!.address() as AddressInfo).port
+  const binaryName = process.platform === 'win32' ? 'evenhub-simulator.exe' : 'evenhub-simulator'
+  const simulatorBin = process.env.PERSONAL_SIM_BIN ||
+    createRequire(import.meta.url).resolve(`@evenrealities/sim-${process.platform}-${process.arch}/bin/${binaryName}`)
+  simulator = spawn(simulatorBin,
+    [`http://127.0.0.1:${webPort}/`, '--automation-port', String(simPort), '--no-aid'], { stdio: 'ignore' })
   await until('simulator', ping)
   const input = async (action: string) => {
-    const res = await fetch(simOrigin + '/api/input', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action }) })
+    const res = await fetch(simOrigin + '/api/input', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action }), signal: AbortSignal.timeout(3000),
+    })
     assert.ok(res.ok)
   }
   await until('WebView start', () => phases.has('started-focused') || phases.has('started-unfocused'), 40_000)
@@ -277,10 +290,11 @@ try {
   if (scenario === 'background') {
     await saveScreenshot('background-review')
     await until('background review rejection', () => phases.has('background-rejected'))
+    await input('down')
+    await input('click')
+    await wait(500)
     assert.equal(writes, 0)
     await saveScreenshot('background-rejected')
-    outcome = 'passed'
-    console.log('Personal background simulator passed: automatic review was invalidated on blur with zero writes.')
   } else {
     await saveScreenshot(firstReview)
     await input('click')
@@ -311,16 +325,17 @@ try {
     await until('History visible in the phone UI', () => phases.has('history-visible'))
     await wait(750)
     await saveScreenshot('history', 'webview')
-    outcome = 'passed'
     if (demoScenario) {
       assert.equal(personalConnectAttempts, 0)
       assert.ok(phases.has('demo-connected-empty-history'))
     }
-    console.log(`${demoScenario ? 'Try Demo' : 'Personal'} simulator passed: Dismiss (0 writes), duplicate tap and lost reply (1 write), unknown → verified History fill.`)
   }
   capturedConsole = await consoleEntries()
   const unexpected = capturedConsole.filter(e => /\[(?:uncaught|unhandledrejection)\]/.test(e.message ?? ''))
-  assert.deepEqual(unexpected, [])
+  assert.equal(unexpected.length, 0, 'Unexpected WebView errors')
+  assert.equal(leakedFixtureSecret, false, 'Fixture secret reached the relay')
+  outcome = 'passed'
+  console.log(`Simulator ${scenario} passed with ${writes} fixture writes.`)
 } catch (error) {
   failureKind = error instanceof Error ? error.name : 'unknown'
   await saveScreenshot('debug-glasses').catch(() => {})

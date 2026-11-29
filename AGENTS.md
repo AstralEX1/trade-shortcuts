@@ -47,6 +47,8 @@ Expected demo story: the lens lists BTC, ETH, SOL. About 30 s after the server s
 
 The simulator needs a desktop session. On a headless box (CI, remote shell) run the checks below. For API checks use a configured fake server on its own port and authenticate requests, and say the lens was not shown.
 
+For Hybrid, run the [Personal, Demo and background simulator rehearsals](docs/hybrid-lite-plan.md#rehearse-without-glasses).
+
 ## Checks before any commit
 
 ```bash

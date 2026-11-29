@@ -10,11 +10,11 @@
 
 ## 1. Prove the installed signing path
 
-**Dependencies:** approved design, a disposable Testnet-only key/position owned by the tester, paired G2/R1, iOS and Android, a permissioned private/Beta package and a reachable HTTPS test relay. Provision the limited pilot endpoint only during approved PoC execution. Start from the selected implementation base with the public-main safety fixes. The local research checkout and public main differ.
+**Installed trial dependencies:** a disposable Testnet-only key and position, paired G2/R1, iOS and Android, an approved private/Beta package and a reachable HTTPS relay.
 
-- [ ] **Signer and local review.** In a small browser-safe module under `app/src/`, import a synthetic HMAC key in memory. Put the typed operation table and exact UTF-8 encoder in a pure module consumable by app and server. Test GET escaping, empty query, decimal strings, order of bytes, lowercase hex, and POST bytes against independent Node HMAC. Prove export fails. `app/src/main.ts` must only arm the Personal signer for one visible account, proposal revision and choice. Negative tests for Dismiss, duplicate input, changed quantity/side/slot, hidden UI and expired review produce zero new write signatures.
-- [ ] **Vertical slice.** Reuse `app/pack.ts`, the G2 card, `server/src/http.ts`, `bybit.ts`, `execute.ts` and SQLite to support only connect, bounded reads, a single reduce-only close and its reconciliation. Reserve intent and step before forwarding, use a stable `orderLinkId`. Give the spike one owner/account without exposing the legacy confirm route. Build the PoC with the Cloud origin embedded. Reject Demo Trading/Mainnet, redirects, unrecognized operations, bad bytes and consumed slots with a mocked adapter; assert zero downstream writes. Queueing beyond either expiry returns a new review.
-- [ ] **Feasibility evidence.** Run focused signer/relay tests with synthetic fixtures. In a regular browser, compare Web Crypto to the independent vector. In the simulator verify review, dismiss, double tap, lost reply and History against a fake adapter. On installed builds perform the device checklist below. As a diagnostic only, allowlist Testnet in a separate test package and probe direct REST on both platforms (preflight, harmless signed read and readable error). Remove that permission from the relay build.
+- [x] **Local signer and typed close.** Synthetic fixtures verify non-extractable in-memory HMAC, deterministic V5 bytes, exact terms and explicit confirmation. Dismissal, a changed position or account, an expired review and loss of foreground prevent the old review from signing a close.
+- [x] **Synthetic vertical slice.** The restricted relay, rule-triggered and manual close, durable intent, stable order reference and readback are covered by automated tests and rehearsals. The verification package has a single placeholder HTTPS relay. The separate direct diagnostic package has its own Testnet allowlist.
+- [ ] **Installed feasibility.** Repeat the device checklist on both platforms. If direct REST needs diagnosis, use the separate read-only Testnet diagnostic for origin, preflight and signed reachability. Keep the relay package's allowlist limited to Cloud.
 - [ ] **Gate.** Record build digest, OS/host/firmware versions, observed origin class, secure context, clock offset, end-to-end latency percentiles/sample counts, one distinct confirmed Testnet order per platform and its exchange-backed result. Verify no secret crossed the phone boundary, and that a duplicate confirmation produced one execution. A protected TLS channel alone cannot prove absence of secret leakage; inspect instrumented serialized request field names/canary assertions before encryption. A successful device run with real credentials must disable recording of raw traffic. No affirmative result on either OS means the two-platform feature has not passed. If Web Crypto fails, stop before collecting a secret. If the trusted relay cannot meet integrity/timing requirements, revisit direct Personal REST before integration.
 
 ## 2. Establish sessions and onboarding
@@ -35,6 +35,18 @@ Rate-limit connections at the HTTPS edge by actual source IP. The loopback relay
 Desktop Chrome exercised both connection choices with a synthetic exchange, including Personal HMAC verification, disconnect, empty fields and empty session storage after reload. The HTTP tests cover same-UID replacement, different owners, equal-time cursors and a lease rotation during TLS setup. Hardware and authenticated Bybit acceptance remain open.
 
 On cold launch, check both choices and the History disclosure. Join Try Demo with the operator's configured account, verify the shared-account label and observation time, disconnect, and relaunch. A fresh guest must have empty History. Test Personal with synthetic fixtures locally. The separately authorized device trial is the place to enter an actual disposable Personal key. Demo accepts a capped G2-confirmed close when the operator has prepared an eligible position. Follow the [operator preparation](judge-testing.md#hybrid-lite-testnet-rehearsal) before each judge run.
+
+### Rehearse without glasses
+
+Install the locked dependencies with `npm ci` on a desktop that supports Even Hub Simulator. Run the scenarios one at a time.
+
+```sh
+node scripts/personal-sim.ts
+PERSONAL_SIM_SCENARIO=demo node scripts/personal-sim.ts
+PERSONAL_SIM_SCENARIO=background node scripts/personal-sim.ts
+```
+
+The runner uses a loopback relay, synthetic HMAC and fixture exchange responses. Keep the simulator Browser visible during trade rehearsals. The background scenario injects a WebView blur to exercise invalidation. Summaries, screenshots and the synthetic journal go to `.server-tmp/hybrid-verification/`. Set `SIM_EVIDENCE` to change the directory or `PERSONAL_SIM_PORT` to change the automation port.
 
 ## 3. Integrate monitoring and trade execution
 
