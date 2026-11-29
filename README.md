@@ -12,7 +12,7 @@ Trading alerts and order confirmations for [Even Realities G2](https://www.evenr
 
 No account, credentials, installation or funds are needed. The [hosted phone app](https://tradeshortcuts.xyz/phone/) also uses a fake-only paper backend.
 
-**On G2:** use the hosted Bybit Testnet shared-account demo through the current Hybrid Beta invitation. [Judge walkthrough](docs/judge-testing.md#try-on-your-g2). **Without glasses:** [Even Hub Simulator](docs/judge-testing.md#try-in-even-hub-simulator) runs the paper demo locally. [Local QR](docs/judge-testing.md#local-qr-on-your-own-g2) remains an optional developer fallback.
+**On G2:** use the hosted Bybit Testnet shared-account demo through the current Hybrid Beta invitation. [Judge walkthrough](docs/judge-testing.md#try-on-your-g2). **Without glasses:** [Even Hub Simulator](docs/judge-testing.md#try-in-even-hub-simulator) opens Hybrid Testnet onboarding (own Testnet API key or Try Demo). Use `npm run demo -- --hybrid https://your-approved-relay.example` for the maintainer's relay, or `npm run demo -- --paper` for the seeded offline walkthrough. [Local QR](docs/judge-testing.md#local-qr-on-your-own-g2) remains an optional developer fallback.
 
 ## Product
 

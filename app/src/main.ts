@@ -194,6 +194,8 @@ const MENU_PROTECT = 3
 const MENU_LOCK = 4
 const MENU_CLOSE = 5 // Detail: the position on the lens
 const MENU_CLOSE_ALL = 6
+const MENU_DEMO_DETAILS = 7
+const MENU_DEMO_POSITIONS = 8
 const NAMES = Object.values(LAYOUTS).flat().map(b => b.name).filter((n, i, all) => all.indexOf(n) === i)
 const idOf = (name: string) => 1 + NAMES.indexOf(name)
 const ICON = { id: NAMES.length + 1, name: 'icon', px: 48 } // after the text ids, so a new box can never take an image's id
@@ -226,27 +228,48 @@ function focusIndex(): number {
 let personalHostVisible = true
 let personalWindowVisible = true
 let updatePersonalPhone = () => {}
+let demoReadAt = 0
+let demoPositionsPolling = false
 const personal = personalMode ? createPersonalClient({
   request: personalRequest(api.DEFAULT_SERVER),
   foreground: () => personalHostVisible && exiting === 'none' && personalWindowVisible && !document.hidden && !quit,
   sessionChanged: session => {
     void interruptVoice(); voiceAskedKey='';
-    state=null;outcome=null;resultDeadline=null;boundedDeadline=null;execId='';review='';pick=undefined;hide='';cursor={key:'',at:0};detailOpen=false;positionsOpen=false
+    state=null;outcome=null;resultDeadline=null;boundedDeadline=null;execId='';review='';pick=undefined;hide='';cursor={key:'',at:0};detailOpen=false;positionsOpen=false;focus=0;focusKey='';demoReadAt=0;offline=false;needToken=false
     if(session) api.setOwnerSession(api.DEFAULT_SERVER,session.token); else api.clearOwnerSession()
   },
   changed: () => { updatePersonalPhone(); void draw() },
 }) : null
 const fullPersonal = () => personal?.state.snapshot?.fullEngine === true
+async function pollDemoPositions() {
+  if (!personal || personal.state.mode !== 'demo' || !personal.state.snapshot || personal.state.monitoringPaused ||
+    !personalHostVisible || !personalWindowVisible || document.hidden || quit || demoPositionsPolling) return
+  const epoch = api.sessionEpoch()
+  demoPositionsPolling = true
+  try {
+    const next = await api.getState(false)
+    if (epoch === api.sessionEpoch() && personal.state.mode === 'demo' && personalHostVisible && personalWindowVisible && !document.hidden && !quit) {
+      state = next
+      demoReadAt = Date.now()
+      if (detailOpen && (next.error || !next.positions.some(p => posKey(p) === focusKey))) detailOpen = false
+    }
+  } catch {
+    if (epoch === api.sessionEpoch() && personal.state.mode === 'demo') { state = null; demoReadAt = 0 }
+  } finally { demoPositionsPolling = false }
+  if (epoch === api.sessionEpoch()) void draw()
+}
 const current = () => {
   if (personal && !fullPersonal()) {
     const { review, snapshot, history, busy, message, lastProposalId, monitoringPaused, resultReview } = personal.state
     const receipt = history.find(row => row.proposalId === lastProposalId)
     return personalScreen({ review, cursor, mode: personal.state.mode, demoWritable: snapshot?.canTrade,
+      demoState: personal.state.mode === 'demo' && snapshot && !monitoringPaused && Date.now() - demoReadAt < 6000 ? state : null,
+      focus: focusIndex(), detail: detailOpen, now: Date.now(),
       result: resultReview ? { review: resultReview, receipt, busy, status: message } : undefined,
       status: busy ? 'Checking Testnet…' : receipt ? personalStatus(receipt) : monitoringPaused ? 'Private monitoring paused' : message, voice: voiceText() })
   }
   return screen(state, {
-    offline, voice: voiceText(), pausedMin: pausedMin(), focus: focusIndex(), detail: detailOpen, needToken, hints: api.hintsOn(), now: Date.now(),
+    offline, voice: voiceText(), pausedMin: pausedMin(), focus: focusIndex(), detail: detailOpen, needToken, hints: personal ? true : api.hintsOn(), now: Date.now(),
     outcome: outcome ?? undefined, review, pick, hide, cursor,
     quiet: !api.positionsAlwaysOn(), positionsOpen,
   })
@@ -271,7 +294,13 @@ function reportRenderedAlert(sc: Screen, want: Record<string, string>) {
 
 /** Tap then long press opens this menu (Even Hub docs, Contextual Menu). Labels stay under 16 characters, verbs first (Even Hub docs). */
 // Each close is a card to confirm, by tap or a spoken yes, like every other trade. Nothing here sends an order.
-const menu = (on: Layout) => personal && !fullPersonal() ? undefined : new MenuContainerProperty({
+const menu = (on: Layout) => personal && !fullPersonal()
+  ? personal.state.mode === 'demo' && (on === 'main' || on === 'detail')
+    ? new MenuContainerProperty({ menuItems: [
+      new MenuItemProperty(on === 'main' ? { itemID: MENU_DEMO_DETAILS, itemName: 'Position details' } : { itemID: MENU_DEMO_POSITIONS, itemName: 'Back to list' }),
+    ] })
+    : undefined
+  : new MenuContainerProperty({
   menuItems: [
     ...(on === 'detail' || on === 'main' ? [new MenuItemProperty({ itemID: MENU_CLOSE, itemName: 'Close position' })] : []),
     ...(speakOn() && (on === 'main' || on === 'detail') ? [new MenuItemProperty({ itemID: MENU_SPEAK, itemName: 'Speak' })] : []),
@@ -316,7 +345,7 @@ function layout(sc: Screen, text: Record<string, string>) {
       new ImageContainerProperty({ xPosition: PNL_AT.x, yPosition: PNL_AT.y, width: PNL_AT.w, height: PNL_AT.h, containerID: PNL.id, containerName: PNL.name }),
       ...CHART.map(c => new ImageContainerProperty({ xPosition: CHART_AT.x + c.dx, yPosition: CHART_AT.y, width: CHART_SLICE, height: CHART_AT.h, containerID: c.id, containerName: c.name })),
     ] }),
-    ...((!personal || fullPersonal()) && { menuObject: menu(sc.layout) }),
+    ...((!personal || fullPersonal() || sc.key === 'demo-positions' || sc.key === 'demo-detail') && { menuObject: menu(sc.layout) }),
   }
 }
 
@@ -763,6 +792,8 @@ async function onPersonalEvent(event: HubEvent) {
   if (!page || page !== pageKey(sc) || drawing || personal.state.busy || Date.now() - pageSince < CARD_SETTLE_MS) return
   if (event.menuItemClickEvent) {
     if (fullPersonal()) return onMenu(event.menuItemClickEvent.itemID)
+    if (sc.key === 'demo-positions' && event.menuItemClickEvent.itemID === MENU_DEMO_DETAILS) return openDemoDetail()
+    if (sc.key === 'demo-detail' && event.menuItemClickEvent.itemID === MENU_DEMO_POSITIONS) { detailOpen = false; return draw() }
     return
   }
   if (fullPersonal()) {
@@ -802,6 +833,15 @@ async function onPersonalEvent(event: HubEvent) {
     return
   }
   const card = personal.state.review
+  if (!card && (sc.key === 'demo-positions' || sc.key === 'demo-detail')) {
+    if (is(OsEventTypeList.SCROLL_TOP_EVENT)) return moveFocus(-1)
+    if (is(OsEventTypeList.SCROLL_BOTTOM_EVENT)) return moveFocus(1)
+    if (sc.layout === 'main' && is(OsEventTypeList.CLICK_EVENT)) return openDemoDetail()
+    if (sc.layout === 'detail') {
+      if (is(OsEventTypeList.DOUBLE_CLICK_EVENT)) { detailOpen = false; return draw() }
+      return
+    }
+  }
   if (is(OsEventTypeList.DOUBLE_CLICK_EVENT)) {
     if (card) return personal.choose(card, 'dismiss')
     if (exiting !== 'none' || !bridge) return
@@ -1037,6 +1077,15 @@ async function confirmCard(card: Proposal, voiceAttempt?: number) {
 }
 
 /** A swipe moves Main `>` / Detail to the next or previous position (liquidation order). */
+function openDemoDetail() {
+  if (!state || state.error || current().key !== 'demo-positions') return
+  const p = rankPositions(state.positions)[focusIndex()]
+  if (!p) return
+  focusKey = posKey(p)
+  detailOpen = true
+  return draw()
+}
+
 function moveFocus(dir: 1 | -1) {
   if (Date.now() - lastSwipe < SWIPE_GATE_MS) return
   lastSwipe = Date.now()
@@ -1150,6 +1199,7 @@ if (import.meta.env.MODE === 'personal-direct') {
     if (personalHostVisible && !document.hidden && !quit) void draw()
   }, POLL_MS)
   setInterval(() => void personal.pollAccount(), 2000)
+  setInterval(() => void pollDemoPositions(), 2000)
   setInterval(() => void personal.serviceEngine(), 300)
   setInterval(() => {
     if (personal.state.history.some(row => !row.terminal) || (personal.state.lastProposalId && !personal.state.history.some(row => row.proposalId === personal.state.lastProposalId))) void personal.checkHistory()

@@ -19,13 +19,16 @@ Acknowledged is not filled. If the outcome is unknown, do not retry; ask the mai
 
 ## Try in Even Hub Simulator
 
-No physical glasses are required. The official simulator runs the paper demo locally with a fresh fake account. On a computer with a desktop session and Node.js 22.18+:
+With Node.js 22.18+ installed, clone the repository and launch Hybrid Testnet:
 
 ```sh
-git clone https://github.com/AstralEX1/trade-shortcuts.git && cd trade-shortcuts && npm run demo
+git clone https://github.com/AstralEX1/trade-shortcuts.git && cd trade-shortcuts
+npm run demo -- --hybrid https://your-approved-relay.example
 ```
 
-If you already cloned it, just run `npm run demo`. In the simulator use **Down → Click** on the BTC alert and check the fill in the same card in **Glasses Display** and in **History** in the simulator's **Browser** window. [Even Hub Simulator](https://hub.evenrealities.com/docs/test/simulator)
+Replace the placeholder with the maintainer's approved HTTPS relay. For a local relay use `npm run demo` (Try Demo requires protected operator Testnet credentials in the local server environment). In the simulator **Browser** window choose **Connect Bybit Testnet** with a disposable Testnet API key and secret, or **Try Demo** for the shared server account. No Paper mode is selected automatically. The **Glasses Display** first shows connection guidance, then the positions list. Shared Demo positions are read-only except for the existing bounded BTC close review; prepare positions in Bybit Testnet before the trial. No positions are opened automatically.
+
+For the offline exchange walkthrough, explicitly run `npm run demo -- --paper`. It starts with three simulated positions (BTC, ETH, SOL). Use **Down → Click** on the BTC liquidation alert, and check the result in Glasses Display and phone History. [Even Hub Simulator](https://hub.evenrealities.com/docs/test/simulator)
 
 ## Developer fallback (paper only)
 

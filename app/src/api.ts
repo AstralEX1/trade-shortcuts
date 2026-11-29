@@ -62,9 +62,10 @@ const launches = () => Number(store.get('gt.launches')) || 0
 export const hintsOn = () => tipsShown(store.get('gt.hints'), launches())
 export const setHints = (on: boolean) => store.set('gt.hints', on ? 'on' : 'off')
 export const positionsAlwaysOn = () => {
+  if (import.meta.env.MODE === 'personal') return true
   const quiet = store.get('gt.quiet')
   if (quiet) return quiet === 'off'
-  return import.meta.env.TRADE_SHORTCUTS_SANDBOX === true
+  return true
 }
 export const setPositionsAlwaysOn = (on: boolean) => store.set('gt.quiet', on ? 'off' : 'on')
 /** The mic opens for 10 s when an alert arrives, so a spoken yes or no answers it. On unless switched off on the phone. */

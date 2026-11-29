@@ -5,8 +5,9 @@ import type { PersonalReview, PersonalReceipt } from '../../shared/personal-wire
 test('Personal G2 displays status without an account header', async () => {
   const { personalScreen } = await import('../src/view.ts')
   const screen = personalScreen({ review: null, mode: 'personal', cursor: undefined, status: 'Private monitoring paused' })
-  assert.equal(screen.text.top, '')
-  assert.match(screen.text.risk, /^Private monitoring paused/)
+  assert.match(screen.text.top, /^Private monitoring paused/)
+  const initial = personalScreen({ review: null, mode: null, cursor: undefined, status: '' })
+  assert.match(initial.text.top, /Connect Bybit or Try Demo/)
 })
 
 test('Personal and Demo G2 cards show the close terms and start on Dismiss', async () => {
@@ -36,9 +37,8 @@ test('Personal and Demo G2 cards show the close terms and start on Dismiss', asy
 test('Demo on G2 offers no trade from the read-only screen', async () => {
   const { personalScreen } = await import('../src/view.ts')
   const screen = personalScreen({ review: null, mode: 'demo', cursor: undefined, status: '' })
-  assert.equal(screen.text.top, 'Demo')
+  assert.match(screen.text.top, /^Demo · Loading Testnet positions/)
   assert.equal(screen.choices.length, 0)
-  assert.equal(screen.text.risk, 'Read-only preview')
 })
 
 test('Personal G2 shows the actual rounded partial-close quantity before confirmation', async () => {
