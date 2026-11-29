@@ -57,10 +57,31 @@ body{font-family:Manrope,system-ui,-apple-system,"Segoe UI",Arial,sans-serif}
 @media (max-width:760px){.sl .qa-t{font-size:16px;min-height:56px}}
 .sl #shortcut-builder{scroll-margin-top:88px}
 /* alert cards are lens screens on a photo; crop the empty photo under the text (lowest text: detail.jpg, y 463 of 576). Position screens fill the frame, so they keep the full 2:1. */
-.sl .cards img{background:#000;border-color:rgba(0,0,0,.25);aspect-ratio:1152/490;object-fit:cover;object-position:top}
-/* Voice cards keep the full lens: “Say yes or no” is the last line, and the usual crop would hide it. */
-.sl .position-screens img,.sl .cards.voice img{aspect-ratio:2/1;object-fit:cover}
-@media (max-width:760px){.sl .position-screens img{aspect-ratio:1152/490}}
+.sl .hcopy{container-type:inline-size}
+.sl .hcopy h1{font-size:clamp(24px,8.5cqi,56px);text-wrap:normal}
+.sl .hcopy h1 span,.sl .hcopy h1 em{display:block;white-space:nowrap}
+.sl .hcopy .isub{max-width:none;text-wrap:normal}
+.sl .hcopy .isub span{display:block}
+@media (min-width:981px){.sl .hcopy .isub{font-size:clamp(13px,3.1cqi,17px)}.sl .hcopy .isub span{white-space:nowrap}}
+.sl h2 em{display:block}
+.sl .fam h2,.sl .pos h2,.sl .intro h2,.sl .proof h2,.sl .chan h2{max-width:none;text-wrap:normal}
+.sl .cards{isolation:isolate}
+.sl .cards::before{content:"";position:absolute;inset:-12px;z-index:-1;border-radius:24px;background:var(--bg-2,#e9ebee);pointer-events:none}
+.sl .cards .tilt-card{aspect-ratio:1152/490;background:transparent;border:0;box-shadow:none;perspective:500px;overflow:visible}
+.sl .tilt-body{position:absolute;inset:0;transform-style:preserve-3d;border-radius:inherit;box-shadow:0 24px 48px rgba(26,22,18,.15);pointer-events:none}
+.sl .tilt-face{position:absolute;inset:0;overflow:hidden;border-radius:inherit;background:#151515;border:1px solid rgba(0,0,0,.25);isolation:isolate}
+.sl .tilt-face img{position:absolute;inset:0;width:100%;height:100%;max-width:none;object-fit:cover;object-position:top;pointer-events:none;transform-origin:center}
+.sl .tilt-face .tilt-bg{position:absolute;inset:-22px;background:#151515 url(img/scene-street.jpg) center/cover no-repeat;pointer-events:none;visibility:hidden}
+.sl .tilt-face[data-layered] .tilt-bg{visibility:visible}
+.sl .tilt-face[data-layered] .tilt-hud{object-fit:contain;object-position:center;width:86%;height:90%;inset:5% 7%;z-index:1}
+.sl .tilt-face .tilt-hud{visibility:hidden}
+.sl .tilt-face[data-layered] .tilt-hud{visibility:visible}
+.sl .tilt-face[data-layered] .tilt-original{visibility:hidden}
+.sl .position-screens .tilt-card,.sl .cards.voice .tilt-card{aspect-ratio:2/1}
+.sl.fx .cards.landed .tilt-card{opacity:1;animation:none;transition:none}
+.sl.fx .cards.landed .tilt-card:hover{transform:none}
+.sl .cards .tilt-card.is-tilting{z-index:3}
+@media (max-width:760px){.sl .cards{max-width:340px}.sl .cards::before{inset:-8px -8px 24px;border-radius:20px}.sl .position-screens .tilt-card{aspect-ratio:1152/490}.sl.fx .cards.landed .tilt-card{transition:translate .46s cubic-bezier(.2,.9,.3,1.15),scale .46s cubic-bezier(.2,.9,.3,1.15)}}
 @media (min-width:761px){.sl .cards:not(.one){grid-template-columns:minmax(0,1fr);gap:18px}.sl .cards .c1{width:84%}.sl .cards .c2{width:84%;justify-self:end;margin:0}}
 /* copy starts level with the first card or shot, the way otomato's feed reads: kick 22px below its top */
 @media (min-width:761px){.sl .fam .wrap,.sl .chan .wrap{align-items:start}.sl .fam .wrap>div:first-child,.sl .chan .wrap>div:first-child{padding-top:22px}}
@@ -135,8 +156,8 @@ body{font-family:Manrope,system-ui,-apple-system,"Segoe UI",Arial,sans-serif}
   <div class="island i-assist" id="isAssist">
     <div class="hcopy">
       <div class="ihead"><span class="lg"><img src="img/symbol-on-dark.svg" alt=""></span><span class="pn">Trading assistant for Even G2</span></div>
-      <h1>Your positions, <em>watched.</em></h1>
-      <p class="isub">Trading rules you build on your phone, answered on your glasses. Set and forget: one rule covers every Bybit position you open, today’s and tomorrow’s, and puts the exact trade on the lens for your tap.</p>
+      <h1><span>Enjoy the moment.</span><em>We've got your back.</em></h1>
+      <p class="isub"><span>We alert you on every event linked to your positions.</span><span>You take action when needed. Without touching the phone.</span></p>
       <div class="cta-slot" data-cta="hero"><div class="max-w-[500px]"><div class="flex flex-wrap gap-2.5"><div class="min-w-0 flex-1 md:min-w-[235px]"><div class="w-full"><a href="sandbox/" class="flex h-12 w-full items-center justify-center gap-2.5 rounded-full px-4 text-[15px] font-semibold transition-colors duration-500 md:h-[52px] md:px-6 bg-ink text-white shadow-soft"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>Try in browser</a></div></div><a href="https://github.com/AstralEX1/trade-shortcuts/blob/main/docs/judge-testing.md#local-qr-on-your-own-g2" target="_blank" rel="noopener" class="flex h-12 min-w-0 flex-1 items-center justify-center gap-2 rounded-full border border-ink/10 bg-white px-4 text-[15px] font-semibold text-ink-muted transition-colors hover:text-ink md:h-[52px] md:min-w-[235px] md:gap-2.5 md:px-5 md:text-[15px]"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="6.5" cy="14" r="3.5"/><circle cx="17.5" cy="14" r="3.5"/><path d="M10 14h4M3 14l1.5-6M21 14l-1.5-6"/></svg>Set up on G2</a></div><a href="https://x.com/AstralEX163/status/2126603447172841705" target="_blank" rel="noopener noreferrer" class="mt-2 inline-flex min-h-[44px] items-center text-sm font-semibold text-ink-muted underline decoration-ink/20 underline-offset-4 transition-colors hover:text-ink">Watch the project pitch <span class="ml-1" aria-hidden="true">↗</span></a></div></div>
     </div>
     <div class="gal" role="region" aria-roledescription="carousel" aria-label="Screens through the G2 lens">
@@ -191,7 +212,7 @@ body{font-family:Manrope,system-ui,-apple-system,"Segoe UI",Arial,sans-serif}
         <h2>Every open position. <em>In front of your eyes.</em></h2>
         <p>Main shows open positions, size, mark price, ROI and a warning near liquidation. Tap a position for its size and leverage, PnL, stop and liquidation distances, and the past hour of prices.</p>
       </div>
-      <div class="cards position-screens"><img class="c1" src="img/cards/positions.jpg" alt="Main menu showing open BTC, ETH and SOL positions, their sizes, prices and returns" width="1152" height="576" loading="lazy" draggable="false"><img class="c2" src="img/cards/position-detail.jpg" alt="BTC position detail showing size, leverage, PnL, liquidation distance and a price chart" width="1152" height="576" loading="lazy" draggable="false"></div>
+      <div class="cards position-screens"><div class="tilt-card c1"><div class="tilt-body"><div class="tilt-face"><div class="tilt-bg" aria-hidden="true"></div><img class="tilt-original" src="img/cards/positions.jpg" alt="Main menu showing open BTC, ETH and SOL positions, their sizes, prices and returns" width="1152" height="576" loading="lazy" draggable="false"><img class="tilt-hud" src="img/hud/positions.png" loading="lazy" alt="" aria-hidden="true" draggable="false"></div></div></div><div class="tilt-card c2"><div class="tilt-body"><div class="tilt-face"><div class="tilt-bg" aria-hidden="true"></div><img class="tilt-original" src="img/cards/position-detail.jpg" alt="BTC position detail showing size, leverage, PnL, liquidation distance and a price chart" width="1152" height="576" loading="lazy" draggable="false"><img class="tilt-hud" src="img/hud/position-detail.png" loading="lazy" alt="" aria-hidden="true" draggable="false"></div></div></div></div>
     </div>
   </section>
   <section class="fam">
@@ -202,7 +223,7 @@ body{font-family:Manrope,system-ui,-apple-system,"Segoe UI",Arial,sans-serif}
         <p>Leveraged positions close to liquidation, while there is still time to add margin or close half.</p>
         <div class="tpls" data-tpl="6"></div>
       </div>
-      <div class="cards"><img class="c1" src="img/cards/liq.jpg" alt="Lens alert: BTC long, 3.2% to liquidation. Close 50%, 0.025 BTC" draggable="false"><img class="c2" src="img/cards/loss.jpg" alt="Lens alert: BTC long, ROI minus 18.2%. Add 100 USDT margin" draggable="false"></div>
+      <div class="cards"><div class="tilt-card c1"><div class="tilt-body"><div class="tilt-face"><div class="tilt-bg" aria-hidden="true"></div><img class="tilt-original" src="img/cards/liq.jpg" alt="Lens alert: BTC long, 3.2% to liquidation. Close 50%, 0.025 BTC" draggable="false"><img class="tilt-hud" src="img/hud/liq.png" loading="lazy" alt="" aria-hidden="true" draggable="false"></div></div></div><div class="tilt-card c2"><div class="tilt-body"><div class="tilt-face"><div class="tilt-bg" aria-hidden="true"></div><img class="tilt-original" src="img/cards/loss.jpg" alt="Lens alert: BTC long, ROI minus 18.2%. Add 100 USDT margin" draggable="false"><img class="tilt-hud" src="img/hud/loss.png" loading="lazy" alt="" aria-hidden="true" draggable="false"></div></div></div></div>
     </div>
   </section>
   <section class="fam">
@@ -213,7 +234,7 @@ body{font-family:Manrope,system-ui,-apple-system,"Segoe UI",Arial,sans-serif}
         <p>Limit orders, take-profit and stop-loss on Bybit perps, partial fills and orders open too long included.</p>
         <div class="tpls" data-tpl="14,24"></div>
       </div>
-      <div class="cards"><img class="c1" src="img/cards/filled.jpg" alt="Lens alert: SOL long order filled at 182.40. Set take profit at 191.52" draggable="false"><img class="c2" src="img/cards/partial.jpg" alt="Lens alert: BTC buy order 0.010 of 0.025 filled. Cancel the rest" draggable="false"></div>
+      <div class="cards"><div class="tilt-card c1"><div class="tilt-body"><div class="tilt-face"><div class="tilt-bg" aria-hidden="true"></div><img class="tilt-original" src="img/cards/filled.jpg" alt="Lens alert: SOL long order filled at 182.40. Set take profit at 191.52" draggable="false"><img class="tilt-hud" src="img/hud/filled.png" loading="lazy" alt="" aria-hidden="true" draggable="false"></div></div></div><div class="tilt-card c2"><div class="tilt-body"><div class="tilt-face"><div class="tilt-bg" aria-hidden="true"></div><img class="tilt-original" src="img/cards/partial.jpg" alt="Lens alert: BTC buy order 0.010 of 0.025 filled. Cancel the rest" draggable="false"><img class="tilt-hud" data-hud-from="original" alt="" aria-hidden="true" draggable="false"></div></div></div></div>
     </div>
   </section>
   <section class="fam">
@@ -223,7 +244,7 @@ body{font-family:Manrope,system-ui,-apple-system,"Segoe UI",Arial,sans-serif}
         <p>See when price crosses your level, moves by your chosen percentage, volume spikes or a funding payment is coming up.</p>
         <div class="tpls" data-tpl="10,26,11,20"></div>
       </div>
-      <div class="cards"><img class="c1" src="img/cards/pchange.jpg" alt="Lens alert: ETH long up 5.1% in 15 minutes. OK" draggable="false"><img class="c2" src="img/cards/plevel.jpg" alt="Lens alert: BTC crossed above 90,000. OK" draggable="false"></div>
+      <div class="cards"><div class="tilt-card c1"><div class="tilt-body"><div class="tilt-face"><div class="tilt-bg" aria-hidden="true"></div><img class="tilt-original" src="img/cards/pchange.jpg" alt="Lens alert: ETH long up 5.1% in 15 minutes. OK" draggable="false"><img class="tilt-hud" data-hud-from="original" alt="" aria-hidden="true" draggable="false"></div></div></div><div class="tilt-card c2"><div class="tilt-body"><div class="tilt-face"><div class="tilt-bg" aria-hidden="true"></div><img class="tilt-original" src="img/cards/plevel.jpg" alt="Lens alert: BTC crossed above 90,000. OK" draggable="false"><img class="tilt-hud" src="img/hud/plevel.png" loading="lazy" alt="" aria-hidden="true" draggable="false"></div></div></div></div>
     </div>
   </section>
   <section class="fam">
@@ -234,7 +255,7 @@ body{font-family:Manrope,system-ui,-apple-system,"Segoe UI",Arial,sans-serif}
         <p>ROI above your line: move the stop to entry or take half off the table before the move gives it back.</p>
         <div class="tpls" data-tpl="1,2"></div>
       </div>
-      <div class="cards"><img class="c1" src="img/cards/profit.jpg" alt="Lens alert: ETH short ROI plus 31.4%. Move stop to entry" draggable="false"><img class="c2" src="img/cards/tp.jpg" alt="Lens alert: ETH short 0.8% to take profit. Close 50%" draggable="false"></div>
+      <div class="cards"><div class="tilt-card c1"><div class="tilt-body"><div class="tilt-face"><div class="tilt-bg" aria-hidden="true"></div><img class="tilt-original" src="img/cards/profit.jpg" alt="Lens alert: ETH short ROI plus 31.4%. Move stop to entry" draggable="false"><img class="tilt-hud" src="img/hud/profit.png" loading="lazy" alt="" aria-hidden="true" draggable="false"></div></div></div><div class="tilt-card c2"><div class="tilt-body"><div class="tilt-face"><div class="tilt-bg" aria-hidden="true"></div><img class="tilt-original" src="img/cards/tp.jpg" alt="Lens alert: ETH short 0.8% to take profit. Close 50%" draggable="false"><img class="tilt-hud" src="img/hud/tp.png" loading="lazy" alt="" aria-hidden="true" draggable="false"></div></div></div></div>
     </div>
   </section>
   <section class="fam">
@@ -244,7 +265,7 @@ body{font-family:Manrope,system-ui,-apple-system,"Segoe UI",Arial,sans-serif}
         <h2>A shortcut fires. <em>Say yes or no.</em></h2>
         <p>On an ordinary alert the microphone listens for 10 seconds. Yes is the trade on the card. No dismisses it.</p>
       </div>
-      <div class="cards voice"><img class="c1" src="img/cards/yes-liq.jpg" alt="Liquidation shortcut: BTC long, 3.2% to liquidation. The lens is listening: say yes or no." width="1152" height="576" draggable="false"><img class="c2" src="img/cards/yes-loss.jpg" alt="Loss shortcut: BTC long, ROI minus 18.2%. The lens is listening: say yes or no." width="1152" height="576" draggable="false"></div>
+      <div class="cards voice"><div class="tilt-card c1"><div class="tilt-body"><div class="tilt-face"><div class="tilt-bg" aria-hidden="true"></div><img class="tilt-original" src="img/cards/yes-liq.jpg" alt="Liquidation shortcut: BTC long, 3.2% to liquidation. The lens is listening: say yes or no." width="1152" height="576" draggable="false"><img class="tilt-hud" data-hud-from="original" alt="" aria-hidden="true" draggable="false"></div></div></div><div class="tilt-card c2"><div class="tilt-body"><div class="tilt-face"><div class="tilt-bg" aria-hidden="true"></div><img class="tilt-original" src="img/cards/yes-loss.jpg" alt="Loss shortcut: BTC long, ROI minus 18.2%. The lens is listening: say yes or no." width="1152" height="576" draggable="false"><img class="tilt-hud" data-hud-from="original" alt="" aria-hidden="true" draggable="false"></div></div></div></div>
     </div>
   </section>
 </div>
@@ -323,7 +344,7 @@ body{font-family:Manrope,system-ui,-apple-system,"Segoe UI",Arial,sans-serif}
 <section class="end" id="get">
   <div class="wrap">
     <img class="ic" src="img/app-icon.svg" alt="">
-    <h2>Switch on your first shortcut.<br><em>It takes a minute.</em></h2>
+    <h2>Switch on your first shortcut.<em>It takes a minute.</em></h2>
     <p>Pick a template, tap Add, then switch it on. Confirm each proposed trade on your glasses.</p>
     <div class="cta-slot" data-cta="end"><div class="inline-flex flex-col gap-3 mx-auto"><a href="sandbox/" class="btn-shine group inline-flex items-center gap-3 rounded-full bg-ink px-7 py-3.5 text-base font-semibold text-white shadow-soft transition-all hover:bg-[#000000] hover:shadow-strong active:scale-[0.98]"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>Try in browser</a></div></div>
   </div>
@@ -389,8 +410,8 @@ var RM=matchMedia("(prefers-reduced-motion: reduce)").matches, $=function(s){ret
 // alert cards: float while visible; on phones, tap or swipe swaps the two cards
 (function(){
   var cards=[].slice.call(document.querySelectorAll(".cards"));
-  if("IntersectionObserver" in window){var io=new IntersectionObserver(function(es){es.forEach(function(e){e.target.classList.toggle("live",e.isIntersecting)})},{rootMargin:"80px 0px"});cards.forEach(function(c){io.observe(c)})}
   var narrow=matchMedia("(max-width:760px)");
+  if("IntersectionObserver" in window){var io=new IntersectionObserver(function(es){es.forEach(function(e){e.target.classList.toggle("live",e.isIntersecting)})},{rootMargin:"80px 0px"});cards.forEach(function(c){io.observe(c)})}
   cards.filter(function(c){return!c.classList.contains("one")}).forEach(function(c){
     var dots=document.createElement("div");
     function swap(){if(!narrow.matches)return;var s=c.classList.toggle("sw");dots.children[0].classList.toggle("on",!s);dots.children[1].classList.toggle("on",s)}
@@ -406,6 +427,7 @@ var RM=matchMedia("(prefers-reduced-motion: reduce)").matches, $=function(s){ret
 
 })();
 </script>
+<script type="module" src="js/card-tilt.js"></script>
 <script defer src="js/islands.js"></script>
 </body>
 </html>

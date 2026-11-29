@@ -12,7 +12,7 @@
     "dev": "vite --config app/vite.config.ts",
     "sim": "evenhub-simulator http://localhost:5173",
     "qr": "evenhub qr --http --ip $(ipconfig getifaddr en0 || ipconfig getifaddr en1) --port 5173 --path /",
-    "test": "node --test server/test/*.test.ts app/test/*.test.ts site/sandbox/test/*.test.ts",
+    "test": "node --test server/test/*.test.ts app/test/*.test.ts site/sandbox/test/*.test.ts site/landing/test/*.test.mjs",
     "typecheck": "tsc --noEmit",
     "build": "vite build --config app/vite.config.ts",
     "sandbox": "vite --config site/sandbox/vite.config.ts",

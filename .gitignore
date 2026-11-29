@@ -12,3 +12,6 @@ references/repos/
 /*.png
 screens/
 .server-tmp/
+
+.codegraph/
+.agents/
