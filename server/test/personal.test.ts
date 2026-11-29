@@ -32,6 +32,7 @@ test('Personal HTTP relay isolates owners and journals a single uncertain write,
   let lastWriteDeadline: number | undefined
   let livePosition = { ...position }
   let pageCursor = ''
+  let walletAvailable = '0'
   let recovery = false
   let mode = 'normal'
   let store = createStore(path, () => now)
@@ -51,6 +52,12 @@ test('Personal HTTP relay isolates owners and journals a single uncertain write,
         permissions: mode === 'wallet' ? { ...permissions, Wallet: ['Withdraw'] } : permissions,
       }))
       case '/v5/account/info': reads++; return Response.json(result(account))
+      case '/v5/account/wallet-balance':
+        reads++
+        assert.equal(request.method, 'GET')
+        assert.equal(request.url.search, '?accountType=UNIFIED')
+        return Response.json(result({ list: [{ accountType: 'UNIFIED', totalEquity: '1000.25',
+          totalAvailableBalance: walletAvailable, coin: [{ coin: 'USDT', equity: '123.45' }] }] }))
       case '/v5/position/list': reads++; return Response.json(result({ category: 'linear', list: [livePosition], nextPageCursor: pageCursor }))
       case '/v5/market/instruments-info': return Response.json(result({ category: 'linear', list: [instrument], nextPageCursor: '' }))
       case '/v5/order/create': {
@@ -120,6 +127,34 @@ test('Personal HTTP relay isolates owners and journals a single uncertain write,
   const monitored = await call('read', { ticket: monitorTicket, envelopes: [signedAccount(), signedPosition()] }, token)
   assert.equal(monitored.monitor.position.qty, '0.004')
   assert.equal(monitored.monitor.canMonitor, true)
+  assert.equal(connection.connection.canMonitorBalance, true)
+  const signedWallet = (timestamp = ++now) => {
+    const payload = 'accountType=UNIFIED'
+    return { apiKey, timestamp, recvWindow: 3000, payload,
+      signature: createHmac('sha256', syntheticSecret).update(timestamp + apiKey + '3000' + payload).digest('hex') }
+  }
+  now += 2000
+  const walletTicket = await call('monitor-ticket', { balance: true }, token)
+  assert.equal(walletTicket.withBalance, true)
+  const readsBeforeWallet = requests.length
+  await call('read', { ticket: walletTicket.ticket, envelopes: [signedAccount(), signedPosition(), signedWallet()] }, stranger, 404)
+  await call('read', { ticket: walletTicket.ticket, envelopes: [signedAccount(), signedPosition(), { ...signedWallet(), payload: 'accountType=FUND' }] }, token, 400)
+  assert.equal(requests.length, readsBeforeWallet)
+  const walletEnvelopes = [signedAccount(), signedPosition(), signedWallet()]
+  const wallet = await call('read', { ticket: walletTicket.ticket, envelopes: walletEnvelopes }, token)
+  assert.deepEqual(wallet.balance, { equity: 1000.25, available: 0, observedAt: now })
+  await call('read', { ticket: walletTicket.ticket, envelopes: walletEnvelopes }, token, 409)
+  assert.equal(requests.filter(r => r.url.pathname.endsWith('/wallet-balance')).length, 1)
+  now += 2000
+  const throttled = await call('monitor-ticket', { balance: true }, token)
+  assert.equal(throttled.withBalance, undefined)
+  assert.equal((await call('read', { ticket: throttled.ticket, envelopes: [signedAccount(), signedPosition()] }, token)).balance, undefined)
+  now += 10_000
+  walletAvailable = ''
+  const nextWallet = await call('monitor-ticket', { balance: true }, token)
+  const incomplete = await call('read', { ticket: nextWallet.ticket, envelopes: [signedAccount(), signedPosition(), signedWallet()] }, token)
+  assert.equal(incomplete.balance, null)
+  assert.equal(incomplete.monitor.position.qty, '0.004')
   assert.equal(writes, 0)
   assert.deepEqual((await call('history', undefined, token)).history, [])
   assert.ok(!JSON.stringify(connection).includes(apiKey))

@@ -5,7 +5,7 @@ export const PERSONAL_MAX_QTY = '0.01'
 
 export type PersonalSide = 'Buy' | 'Sell'
 export type PersonalOperation =
-  | { kind: 'keyInfo' | 'accountInfo' | 'instruments' }
+  | { kind: 'keyInfo' | 'accountInfo' | 'instruments' | 'wallet' }
   | { kind: 'positions'; symbol: typeof PERSONAL_SYMBOL; cursor?: string }
   | { kind: 'orderByRef' | 'orderHistory'; symbol: typeof PERSONAL_SYMBOL; orderLinkId: string }
   | { kind: 'reduceOnlyMarketClose'; symbol: typeof PERSONAL_SYMBOL; side: PersonalSide; qty: string; positionIdx: 0; orderLinkId: string }
@@ -16,6 +16,7 @@ export type PersonalEnvelope = PersonalAuth & { payload: string; signature: stri
 export const PERSONAL_PATH = {
   keyInfo: '/v5/user/query-api',
   accountInfo: '/v5/account/info',
+  wallet: '/v5/account/wallet-balance',
   instruments: '/v5/market/instruments-info',
   positions: '/v5/position/list',
   orderByRef: '/v5/order/realtime',
@@ -29,6 +30,8 @@ export function encodeOperation(op: PersonalOperation): { method: 'GET' | 'POST'
     case 'keyInfo':
     case 'accountInfo':
       return { method: 'GET', path, payload: '' }
+    case 'wallet':
+      return { method: 'GET', path, payload: 'accountType=UNIFIED' }
     case 'positions':
       return { method: 'GET', path, payload: new URLSearchParams({
         category: 'linear', symbol: op.symbol, limit: '50', ...(op.cursor ? { cursor: op.cursor } : {}),
@@ -55,6 +58,7 @@ export function signingBytes(auth: PersonalAuth, payload: string) {
 
 export const PERSONAL_REVIEW_MS = 30_000
 export const PERSONAL_FRESH_MS = 5000
+export const PERSONAL_BALANCE_INTERVAL_MS = 10_000
 export const PERSONAL_PREFIX = '/api/v1/personal/'
 export const PERSONAL_KEY_ID = /^[A-Za-z0-9_-]{8,128}$/
 export const PERSONAL_ORDER_REF = /^hl-[a-f0-9]{32}$/
@@ -63,7 +67,13 @@ export type PersonalPosition = {
   symbol: typeof PERSONAL_SYMBOL; side: PersonalSide; positionIdx: 0; epoch: string; qty: string
   markPrice: string; qtyStep: string; minQty: string; maxQty: string; minNotional: string
 }
-export type PersonalSnapshot = { account: string; observedAt: number; position: PersonalPosition | null; canTrade?: boolean; canMonitor?: boolean }
+export type PersonalSnapshot = {
+  account: string; observedAt: number; position: PersonalPosition | null
+  canTrade?: boolean; canMonitor?: boolean; canMonitorBalance?: boolean
+}
+export type PersonalBalance = { equity: number; available: number; observedAt: number }
+export type PersonalMonitorTicket = PersonalTicket & { withBalance?: true }
+export type PersonalMonitorResult = { monitor: PersonalSnapshot; balance?: PersonalBalance | null }
 export type PersonalReview = { id: string; orderLinkId: string; expiresAt: number; snapshot: PersonalSnapshot & { position: PersonalPosition } }
 export type PersonalTicket = { ticket: string; issuedAt: number }
 export type PersonalReceipt = {

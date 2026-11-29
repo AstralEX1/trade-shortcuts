@@ -1,14 +1,14 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { createServer } from 'node:http'
 import {
-  PERSONAL_FRESH_MS, PERSONAL_KEY_ID, PERSONAL_ORDER_REF, PERSONAL_PREFIX, PERSONAL_REVIEW_MS, PERSONAL_SYMBOL, PERSONAL_WINDOW_MS,
+  PERSONAL_BALANCE_INTERVAL_MS, PERSONAL_FRESH_MS, PERSONAL_KEY_ID, PERSONAL_ORDER_REF, PERSONAL_PREFIX, PERSONAL_REVIEW_MS, PERSONAL_SYMBOL, PERSONAL_WINDOW_MS,
   encodeOperation, personalClose, samePersonalPosition, validPersonalPosition,
-  OWNER_API_PREFIX, type PersonalEnvelope, type PersonalOperation, type PersonalReceipt, type PersonalReview, type PersonalSnapshot,
+  OWNER_API_PREFIX, type PersonalEnvelope, type PersonalMonitorResult, type PersonalOperation, type PersonalReceipt, type PersonalReview, type PersonalSnapshot,
 } from '../../shared/personal-wire.ts'
 import { closeProposal, saveExecutionOutcome } from './execute.ts'
 import { HttpError, readBody, send } from './http.ts'
 import { createPersonalBybit, PersonalBybitError, PersonalRequestNotSent, type PersonalRequest } from './personal-bybit.ts'
-import { bestPersonalOrderEvidence, personalPosition, validOrderId, verifyPersonalKey } from './personal-state.ts'
+import { bestPersonalOrderEvidence, personalBalance, personalPosition, validOrderId, verifyPersonalKey } from './personal-state.ts'
 import { ownerApi } from './owner-api.ts'
 import type { createStore } from './store.ts'
 import type { Execution, Proposal } from './types.ts'
@@ -34,6 +34,7 @@ const isBody = (v: unknown): v is Body => !!v && typeof v === 'object' && !Array
 const fields = (body: Body, ...names: string[]) => {
   if (Object.keys(body).length !== names.length || names.some(n => !Object.hasOwn(body, n))) throw bad()
 }
+const walletOp = { kind: 'wallet' } as const
 const positionOps = [{ kind: 'accountInfo' }, { kind: 'positions', symbol: PERSONAL_SYMBOL }] as const
 const terminal = (e: Execution) => e.terminal === true || e.status === 'FILLED' || e.status === 'REJECTED'
 const reconcilable = (e: Execution) =>
@@ -64,6 +65,7 @@ export function createPersonalServer(o: {
   const ipAdmissions = new Map<string, number>()
   const tickets = new Map<string, Ticket>()
   const nextMonitorAt = new Map<string, number>()
+  const nextBalanceAt = new Map<string, number>()
   const monitorInFlight = new Set<string>()
   const personalMonitoring = !!o.market && !!o.ownerStore
   const reviews = new Map<string, PersonalReview>()
@@ -187,11 +189,18 @@ export function createPersonalServer(o: {
     if (t.used || t.at + ticketMs <= clock()) throw changed()
     if (!Array.isArray(body) || body.length !== t.operations.length) throw bad()
     const envs = t.operations.map((op, i) => authorizeEnvelope(body[i], op, t.keyDigest, t.at))
-    if (t.purpose === 'monitor' && monitorInFlight.has(t.owner)) throw new HttpError(429, 'Private read cycle is already running')
+    const monitorAccount = t.purpose === 'monitor' ? journal.session(tokenDigest)?.accountId : null
+    const wantsBalance = t.operations.at(-1)?.kind === 'wallet'
+    if (t.purpose === 'monitor' && !monitorAccount) throw missing()
+    if (monitorAccount && monitorInFlight.has(monitorAccount)) throw new HttpError(429, 'Private read cycle is already running')
+    const at = clock()
+    if (monitorAccount && wantsBalance && at < (nextBalanceAt.get(monitorAccount) ?? -Infinity)) throw changed()
     if (!consume(envs)) throw changed()
     t.used = true
-    if (t.purpose === 'monitor') monitorInFlight.add(t.owner)
-    const at = clock()
+    if (monitorAccount) {
+      monitorInFlight.add(monitorAccount)
+      if (wantsBalance) nextBalanceAt.set(monitorAccount, at + PERSONAL_BALANCE_INTERVAL_MS)
+    }
     try {
       if (t.purpose === 'reconcile' || t.purpose === 'recover') {
         const recovering = t.purpose === 'recover'
@@ -219,17 +228,26 @@ export function createPersonalServer(o: {
         }
         envs.shift()
       }
-      const out = await Promise.all([
-        ...positionOps.map((op, i) => exchange(op, authorizeEnvelope(envs[i], op, t.keyDigest, t.at))),
+      const active = monitorAccount ? () => tickets.get(t.id) === t && journal.session(tokenDigest)?.keyDigest === t.keyDigest : undefined
+      const walletRead = wantsBalance
+        ? exchange(walletOp, envs[positionOps.length], Infinity, active).then(value => personalBalance(value, at), () => null)
+        : Promise.resolve(undefined)
+      const [account, positions, instruments, wallet] = await Promise.allSettled([
+        exchange(positionOps[0], envs[0], Infinity, active),
+        exchange(positionOps[1], envs[1], Infinity, active),
         exchange({ kind: 'instruments' }),
+        walletRead,
       ])
+      if (account.status === 'rejected') throw account.reason
+      if (positions.status === 'rejected') throw positions.reason
+      if (instruments.status === 'rejected') throw instruments.reason
       const session = journal.session(tokenDigest)
       if (session?.owner !== t.owner || (!connect && session.keyDigest !== t.keyDigest)) throw missing()
       if (clock() - at >= PERSONAL_FRESH_MS || tickets.get(t.id) !== t) throw changed()
       const accountId = verifiedUid ? 'testnet:' + verifiedUid : session.accountId
       if (!accountId) throw missing()
       const snapshot: PersonalSnapshot = { account: '…' + accountId.slice(-4), observedAt: at,
-        position: personalPosition(out[0], out[1], out[2]), ...(personalMonitoring && { canMonitor: true }) }
+        position: personalPosition(account.value, positions.value, instruments.value), ...(personalMonitoring && { canMonitor: true, canMonitorBalance: true }) }
       if (t.purpose === 'connect') {
         store.transaction(() => {
           const previous = journal.personalSigner(accountId)
@@ -243,7 +261,9 @@ export function createPersonalServer(o: {
         })
         return { connection: snapshot }
       }
-      if (t.purpose === 'monitor') return { monitor: snapshot }
+      if (t.purpose === 'monitor') return {
+        monitor: snapshot, ...(wantsBalance && { balance: wallet.status === 'fulfilled' ? wallet.value ?? null : null }),
+      } satisfies PersonalMonitorResult
       if (t.purpose === 'review') return { review: makeReview(t.owner, accountId, snapshot) }
       const p = requireProposal(t.owner, t.proposalId)
       const card = reviews.get(p.id)
@@ -264,7 +284,7 @@ export function createPersonalServer(o: {
       throw new HttpError(422, error instanceof PersonalBybitError ? error.message : 'Bybit Testnet read could not be verified')
     } finally {
       if (t.purpose === 'connect') tickets.delete(t.id)
-      if (t.purpose === 'monitor') monitorInFlight.delete(t.owner)
+      if (monitorAccount) monitorInFlight.delete(monitorAccount)
     }
   }
 
@@ -368,7 +388,6 @@ export function createPersonalServer(o: {
   }
 
   function disarm(owner: string) {
-    nextMonitorAt.delete(owner)
     for (const [id, t] of tickets) if (t.owner === owner) tickets.delete(id)
     for (const [id] of reviews) {
       const p = store.proposal(id)
@@ -501,13 +520,20 @@ export function createPersonalServer(o: {
     if (!keyDigest) throw missing()
     switch (route) {
       case 'POST monitor-ticket': {
-        fields(body)
-        if (!personalMonitoring) throw missing()
+        const withBalanceRequested = body.balance === true
+        fields(body, ...(withBalanceRequested ? ['balance'] : []))
+        const accountId = session.accountId
+        if (!personalMonitoring || !accountId) throw missing()
         const now = clock()
-        if (monitorInFlight.has(owner) || now < (nextMonitorAt.get(owner) ?? -Infinity)) throw new HttpError(429, 'Private read cycle is already scheduled')
+        if (monitorInFlight.has(accountId) || now < (nextMonitorAt.get(accountId) ?? -Infinity)) {
+          throw new HttpError(429, 'Private read cycle is already scheduled')
+        }
         for (const [id, at] of nextMonitorAt) if (at <= now) nextMonitorAt.delete(id)
-        nextMonitorAt.set(owner, now + 1800)
-        return issue({ owner, keyDigest, operations: [...positionOps], purpose: 'monitor' })
+        for (const [id, at] of nextBalanceAt) if (at <= now) nextBalanceAt.delete(id)
+        nextMonitorAt.set(accountId, now + 1800)
+        const withBalance = withBalanceRequested && !nextBalanceAt.has(accountId)
+        const operations = withBalance ? [...positionOps, walletOp] : [...positionOps]
+        return { ...issue({ owner, keyDigest, operations, purpose: 'monitor' }), ...(withBalance && { withBalance: true }) }
       }
       case 'POST review-ticket':
         fields(body)

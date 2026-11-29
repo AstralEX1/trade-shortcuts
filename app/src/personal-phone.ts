@@ -75,7 +75,7 @@ export function mountPersonalPhone(root: HTMLElement, client: ReturnType<typeof 
   ))
   let ready = false
   const render = () => {
-    const { snapshot, message: text, history: rows, busy, clockOffsetMs, mode, relayIp, monitoringPaused } = client.state
+    const { snapshot, balance, message: text, history: rows, busy, clockOffsetMs, mode, relayIp, monitoringPaused } = client.state
     connect.disabled = !ready || busy
     key.disabled = connect.disabled
     secret.disabled = connect.disabled
@@ -96,8 +96,9 @@ export function mountPersonalPhone(root: HTMLElement, client: ReturnType<typeof 
     message.textContent = text
     account.textContent = snapshot ? [
       mode === 'demo' ? 'Shared Testnet account' : 'Testnet ' + snapshot.account, snapshot.position ? `${snapshot.position.symbol} ${snapshot.position.side === 'Buy' ? 'long' : 'short'} · ${snapshot.position.qty} BTC` : monitoringPaused ? 'Private monitoring paused' : mode === 'demo' ? 'Demo close unavailable · no open BTCUSDT position' : 'No open BTCUSDT position',
-      'Read at ' + new Date(snapshot.observedAt).toLocaleTimeString(),
-    ].join(' · ') : ''
+      balance ? 'Available ' + balance.available.toLocaleString(undefined, { style: 'currency', currency: 'USD' }) : '',
+      'Position read at ' + new Date(snapshot.observedAt).toLocaleTimeString(),
+    ].filter(Boolean).join(' · ') : ''
     guidance.textContent = relayIp ? `Use relay IP for the Testnet key allowlist: ${relayIp}` : ''
     clock.textContent = clockOffsetMs === null ? '' : `Relay clock offset estimate ${clockOffsetMs} ms`
     history.replaceChildren(...(rows.length ? rows.map(r => h('div', { class: 'row' }, h('div', {},

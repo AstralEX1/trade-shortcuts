@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { createPersonalClient } from '../src/personal-client.ts'
+import { signPersonal } from '../src/personal-signer.ts'
 
 test('Try Demo joins through its own lease without private-key input or a confirm path', async () => {
   const routes: string[] = []
@@ -159,4 +160,69 @@ test('Personal monitoring refreshes only in foreground and hides an expired snap
   await client.pollAccount()
   assert.equal(quantity(), '0.004')
   assert.equal(client.state.monitoringPaused, false)
+})
+
+test('Personal balance uses an opt-in signed read, expires independently, and clears when hidden', async () => {
+  let now = 1000
+  let visible = true
+  let wallet = true
+  let hideBeforeRead = false
+  let requestCount = 0
+  let monitorReads = 0
+  const snapshot = () => ({ account: '…1234', observedAt: now, position: null, canMonitor: true, canMonitorBalance: true })
+  const client = createPersonalClient({
+    now: () => now, foreground: () => visible, changed: () => {},
+    async sign(key, auth, operation) {
+      const envelope = await signPersonal(key, auth, operation)
+      if (operation.kind === 'wallet' && hideBeforeRead) visible = false
+      return envelope
+    },
+    async request(route, _token, body) {
+      if (route === 'session') return { token: 'fixture', mode: 'personal' }
+      if (route === 'connect-ticket') return { ticket: 'connect', issuedAt: now }
+      if (route === 'history') return { history: [] }
+      if (route === 'monitor-ticket') {
+        assert.deepEqual(body, { balance: true })
+        requestCount++
+        return { ticket: 'monitor', issuedAt: now, ...(wallet && { withBalance: true }) }
+      }
+      if (route === 'read') {
+        const read = body as { ticket: string; envelopes: { payload: string }[] }
+        if (read.ticket === 'connect') return { connection: snapshot() }
+        monitorReads++
+        if (!wallet) {
+          assert.equal(read.envelopes.length, 2)
+          return { monitor: snapshot() }
+        }
+        assert.equal(read.envelopes.length, 3)
+        assert.equal(read.envelopes[2].payload, 'accountType=UNIFIED')
+        return { monitor: snapshot(), balance: { equity: 120, available: 100, observedAt: now } }
+      }
+      assert.fail('Unexpected route')
+    },
+  })
+  await client.connect('fixture-api-key', 'fixture-api-secret')
+  await client.pollAccount()
+  assert.equal(client.state.balance?.available, 100)
+  wallet = false
+  now += 2000
+  await client.pollAccount()
+  assert.equal(client.state.balance?.available, 100)
+  now += 10_000
+  await client.pollAccount()
+  assert.equal(client.state.balance, null)
+  wallet = true
+  await client.pollAccount()
+  assert.deepEqual(client.state.balance, { equity: 120, available: 100, observedAt: now })
+  visible = false
+  client.invalidate()
+  await client.pollAccount()
+  assert.equal(client.state.balance, null)
+  assert.equal(requestCount, 4)
+  visible = true
+  hideBeforeRead = true
+  await client.pollAccount()
+  assert.equal(requestCount, 5)
+  assert.equal(monitorReads, 4)
+  assert.equal(client.state.balance, null)
 })

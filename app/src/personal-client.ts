@@ -1,7 +1,7 @@
 import {
-  PERSONAL_FRESH_MS, PERSONAL_KEY_ID, PERSONAL_ORDER_REF, PERSONAL_PREFIX, PERSONAL_REVIEW_MS, PERSONAL_SYMBOL, PERSONAL_WINDOW_MS,
+  PERSONAL_BALANCE_INTERVAL_MS, PERSONAL_FRESH_MS, PERSONAL_KEY_ID, PERSONAL_ORDER_REF, PERSONAL_PREFIX, PERSONAL_REVIEW_MS, PERSONAL_SYMBOL, PERSONAL_WINDOW_MS,
   personalClose, samePersonalPosition, validPersonalPosition,
-  type HybridLease, type HybridMode, type PersonalOperation, type PersonalReceipt, type PersonalReview, type PersonalSnapshot, type PersonalTicket,
+  type HybridLease, type HybridMode, type PersonalBalance, type PersonalMonitorResult, type PersonalMonitorTicket, type PersonalOperation, type PersonalReceipt, type PersonalReview, type PersonalSnapshot, type PersonalTicket,
 } from '../../shared/personal-wire.ts'
 import { importPersonalKey, signPersonal } from './personal-signer.ts'
 
@@ -45,7 +45,7 @@ export function createPersonalClient(o: {
   let offset = 0
   let lastSignedAt = 0
   const state = {
-    monitoringPaused: false, snapshot: null as PersonalSnapshot | null, review: null as PersonalReview | null,
+    monitoringPaused: false, balance: null as PersonalBalance | null, snapshot: null as PersonalSnapshot | null, review: null as PersonalReview | null,
     history: [] as PersonalReceipt[], lastProposalId: '', message: '', busy: false, clockOffsetMs: null as number | null,
     mode: null as HybridMode | null, relayIp: '', replaceNeeded: false,
   }
@@ -79,9 +79,10 @@ export function createPersonalClient(o: {
     return sign(c.key, { apiKey: c.apiKey, timestamp, recvWindow: PERSONAL_WINDOW_MS }, op)
   }
 
-  async function read<T>(c: Connection, slot: PersonalTicket, operations: readonly PersonalOperation[]) {
+  async function read<T>(c: Connection, slot: PersonalTicket, operations: readonly PersonalOperation[], active?: () => boolean) {
     if (!c.key || !c.apiKey) throw new Error()
     const envelopes = await Promise.all(operations.map(op => envelope(c, op)))
+    if (active && !active()) throw new Error()
     return call<T>('read', c.token, { ticket: slot.ticket, envelopes })
   }
 
@@ -95,9 +96,15 @@ export function createPersonalClient(o: {
     if (connection === c) update({ history: data.history })
   }
 
+  function freshBalance(balance: PersonalBalance | null | undefined): balance is PersonalBalance {
+    if (!balance || !Number.isFinite(balance.equity) || !Number.isFinite(balance.available) || !Number.isSafeInteger(balance.observedAt)) return false
+    const age = serverNow() - balance.observedAt
+    return age >= -500 && age < PERSONAL_BALANCE_INTERVAL_MS + 2000
+  }
+
   const pauseMonitoring = () => {
     if (state.snapshot?.canMonitor && !state.monitoringPaused) {
-      update({ monitoringPaused: true, snapshot: { ...state.snapshot, position: null } })
+      update({ monitoringPaused: true, balance: null, snapshot: { ...state.snapshot, position: null } })
     }
   }
 
@@ -162,7 +169,7 @@ export function createPersonalClient(o: {
         if (!foreground(mark) || !fresh(snapshot) || !validSnapshot(snapshot, 'personal')) throw new Error()
         connection = c
         update({ mode: 'personal', relayIp: c.relayIp, replaceNeeded: false, monitoringPaused: false,
-          snapshot, message: snapshot.position ? 'Testnet connected' : 'Testnet connected · no BTCUSDT position' })
+          snapshot, balance: null, message: snapshot.position ? 'Testnet connected' : 'Testnet connected · no BTCUSDT position' })
         await refreshHistory(c).catch(() => {})
       } catch (error) {
         if (!resumed && token) await call('disconnect', token, {}).catch(() => {})
@@ -201,7 +208,7 @@ export function createPersonalClient(o: {
       const resumeToken = connection?.resumeToken
       if (!resumeToken || !attempt()) return
       connection = null
-      update({ snapshot: null, review: null, history: [], lastProposalId: '', replaceNeeded: false })
+      update({ snapshot: null, balance: null, review: null, history: [], lastProposalId: '', replaceNeeded: false })
       const mark = ++generation
       let c: Connection | null = null
       offset = 0
@@ -234,16 +241,22 @@ export function createPersonalClient(o: {
       const before = state.snapshot
       if (!c || !c.key || c.mode !== 'personal' || !before?.canMonitor) return
       if (!o.foreground() || !fresh(before)) pauseMonitoring()
+      if (state.balance && !freshBalance(state.balance)) update({ balance: null })
       if (!o.foreground() || monitoring || inFlight) return
       monitoring = true
       const mark = generation
       try {
-        const ticket = await challenge<PersonalTicket>('monitor-ticket', c.token, {})
-        if (!foreground(mark) || inFlight) return
-        const { monitor: snapshot } = await read<{ monitor: PersonalSnapshot }>(c, ticket, positionOps)
-        if (!foreground(mark) || inFlight || !validSnapshot(snapshot, 'personal') || snapshot.account !== before.account ||
+        const requestBalance = before.canMonitorBalance === true
+        const ticket = await challenge<PersonalMonitorTicket>('monitor-ticket', c.token, requestBalance ? { balance: true } : {})
+        const active = () => foreground(mark) && !inFlight
+        const withBalance = requestBalance && ticket.withBalance === true
+        if (!active() || ticket.withBalance && !requestBalance) return
+        const operations = withBalance ? [...positionOps, { kind: 'wallet' } as const] : positionOps
+        const { monitor: snapshot, balance } = await read<PersonalMonitorResult>(c, ticket, operations, active)
+        if (!active() || !validSnapshot(snapshot, 'personal') || snapshot.account !== before.account ||
           !snapshot.canMonitor || !fresh(snapshot)) return
-        update({ snapshot, monitoringPaused: false })
+        const available = withBalance ? balance : state.balance
+        update({ snapshot, balance: freshBalance(available) ? available : null, monitoringPaused: false })
       } catch {
         if (connection === c && state.snapshot && !fresh(state.snapshot)) pauseMonitoring()
       } finally {
@@ -371,7 +384,7 @@ export function createPersonalClient(o: {
       connection = null
       offset = 0
       lastSignedAt = 0
-      update({ mode: null, relayIp: '', replaceNeeded: false, review: null, snapshot: null, history: [], lastProposalId: '', message: 'Disconnected', clockOffsetMs: null, monitoringPaused: false })
+      update({ mode: null, relayIp: '', replaceNeeded: false, review: null, snapshot: null, balance: null, history: [], lastProposalId: '', message: 'Disconnected', clockOffsetMs: null, monitoringPaused: false })
       if (c) await call('disconnect', c.token, {}).catch(() => {})
     },
   }

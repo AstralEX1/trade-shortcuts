@@ -1,6 +1,6 @@
 import { isIPv4 } from 'node:net'
 import {
-  PERSONAL_SYMBOL, personalDecimal, validPersonalPosition, type PersonalPosition,
+  PERSONAL_SYMBOL, personalDecimal, validPersonalPosition, type PersonalBalance, type PersonalPosition,
 } from '../../shared/personal-wire.ts'
 import { HttpError } from './http.ts'
 import type { Execution } from './types.ts'
@@ -67,6 +67,17 @@ export function personalPosition(account: unknown, positions: unknown, instrumen
   } as PersonalPosition
   if (!validPersonalPosition(position)) throw new HttpError(422, 'Position size or exchange limits fall outside the pilot')
   return position
+}
+
+export function personalBalance(response: unknown, observedAt: number): PersonalBalance | null {
+  const { list } = object(response)
+  if (!Array.isArray(list) || list.length !== 1) return null
+  const row = object(list[0])
+  const { totalEquity, totalAvailableBalance } = row
+  const usd = (value: unknown): value is string =>
+    typeof value === 'string' && personalDecimal(value.replace(/^-/, ''))
+  if (row.accountType !== 'UNIFIED' || !usd(totalEquity) || !usd(totalAvailableBalance)) return null
+  return { equity: Number(totalEquity), available: Number(totalAvailableBalance), observedAt }
 }
 
 function personalOrderEvidence(execution: Execution, response: unknown) {
