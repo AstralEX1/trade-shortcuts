@@ -4,7 +4,7 @@ The only supported exchange architecture for the hackathon release is Hybrid. Pa
 
 **Operator preparation.** Use the dedicated shared account in the Bybit Testnet UI. Finish the preceding guest's run and check that the last order is resolved before preparing another position. A partial fill with a live remainder or an unknown order blocks the next run. If a submission may have reached Bybit, check its order reference and wait for reconciliation. Do not retry that close or bypass the journal by switching databases.
 
-Prepare one one-way BTCUSDT position on the approved UTA 2.0 cross-margin account. The full quantity must be at most 0.01 BTC and meet the instrument's quantity step, minimum quantity and minimum notional. Allow at least 60 seconds from the previous submission. Start a fresh guest for the next judge and check that their History has no receipts from the previous guest. The account is shared, so schedule the runs one at a time. Trade Shortcuts never opens or resets a position during preparation.
+Prepare one one-way BTCUSDT position on the approved UTA 2.0 cross-margin account. Optionally prepare small ETHUSDT and SOLUSDT positions on the same dedicated Testnet account to demonstrate the multi-position list; those rows are display-only in Try Demo. The full quantity must be at most 0.01 BTC and meet the instrument's quantity step, minimum quantity and minimum notional. Allow at least 60 seconds from the previous submission. Start a fresh guest for the next judge and check that their History has no receipts from the previous guest. The account is shared, so schedule the runs one at a time. Trade Shortcuts never opens or resets a position during preparation.
 
 ## Run Hybrid locally
 
