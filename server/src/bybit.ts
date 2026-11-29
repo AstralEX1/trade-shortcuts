@@ -47,6 +47,24 @@ const KLINE_PATHS = { LAST: '/v5/market/kline', MARK: '/v5/market/mark-price-kli
 const PUBLIC_GET = new Set(['/v5/market/tickers', '/v5/market/instruments-info', ...Object.values(KLINE_PATHS)])
 
 const num = (v: unknown) => Number(v) || 0
+const decimalString = (v: unknown, blank = false) => typeof v === 'string' &&
+  (blank && v === '' || /^-?(?:0|[1-9]\d*)(?:\.\d+)?$/.test(v) && Number.isFinite(Number(v)))
+
+function validateEnginePositions(rows: Row[]) {
+  for (const r of rows) {
+    if (!r || !decimalString(r.size) || Number(r.size) < 0) throw new Error('Incomplete Bybit position size')
+    if (Number(r.size) === 0) continue
+    if (typeof r.symbol !== 'string' || !/^[A-Z0-9]{2,32}$/.test(r.symbol) ||
+      (r.side !== 'Buy' && r.side !== 'Sell') || ![0, 1, 2].includes(Number(r.positionIdx)) ||
+      (typeof r.positionIdx !== 'number' && typeof r.positionIdx !== 'string') || String(r.positionIdx).trim() === '' ||
+      (Number(r.positionIdx) === 1 && r.side !== 'Buy') || (Number(r.positionIdx) === 2 && r.side !== 'Sell') ||
+      ![r.avgPrice, r.markPrice].every(v => decimalString(v) && Number(v) > 0) ||
+      !decimalString(r.unrealisedPnl) ||
+      ![r.stopLoss, r.takeProfit, r.liqPrice].every(v => decimalString(v, true) && Number(v) >= 0) ||
+      !decimalString(r.positionIM) || Number(r.positionIM) < 0 ||
+      !decimalString(r.leverage) || Number(r.leverage) <= 0) throw new Error('Incomplete Bybit position facts')
+  }
+}
 
 /** What closed a position in this execution: a liquidation, or the full or partial stop or take profit (a trailing stop is a stop). */
 function closedBy(r: Row): ClosedBy | undefined {
@@ -178,6 +196,7 @@ export function createBybit(o: {
 
     async positions(): Promise<Position[]> {
       const rows = await privateList('/v5/position/list', { settleCoin: 'USDT', limit: 200 })
+      if (o.privateCall) validateEnginePositions(rows)
       // Unified accounts set isolated margin account-wide; tradeMode stays 0 there.
       if (!marginMode || now() - marginMode.at > MARGIN_MODE_TTL_MS) {
         const info = await call<{ marginMode?: string }>('GET', '/v5/account/info', {})
@@ -322,14 +341,16 @@ export function createBybit(o: {
     async placeOrder(r) {
       // Sent exactly as authorized: "0" with reduceOnly could close the whole position.
       if (!(Number(r.qty) > 0)) throw rejected(`Bad order qty ${r.qty}`)
-      const { orderId } = await call<{ orderId: string }>('POST', '/v5/order/create', {
+      const ack = await call<{ orderId: string; orderLinkId?: string }>('POST', '/v5/order/create', {
         category: 'linear', symbol: r.symbol, side: r.side, orderType: 'Market', qty: r.qty, positionIdx: r.positionIdx, reduceOnly: r.reduceOnly,
         // A resend after a rate limit is refused as a duplicate (110072) instead of opening a second order.
         orderLinkId: r.orderLinkId,
         ...(r.stopLoss ? { stopLoss: await tickPrice(r.symbol, r.stopLoss, 'stop') } : {}),
         ...(r.takeProfit ? { takeProfit: await tickPrice(r.symbol, r.takeProfit, 'take profit') } : {}),
       })
-      return { orderId }
+      if (o.privateCall && (!ack || typeof ack.orderId !== 'string' || !/^[A-Za-z0-9_-]{1,64}$/.test(ack.orderId) ||
+        ack.orderLinkId !== r.orderLinkId)) throw new Error('Unverified Bybit order acknowledgement')
+      return { orderId: ack.orderId }
     },
 
     async cancelOrder(symbol, orderId) {

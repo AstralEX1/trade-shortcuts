@@ -84,8 +84,8 @@ test('full Personal HTTP engine executes the original action catalog through loc
       case '/v5/position/trading-stop':if(b.stopLoss) await exchange.setStop(symbol,idx,Number(b.stopLoss));else await exchange.setTakeProfit(symbol,idx,Number(b.takeProfit));return ret({})
       case '/v5/position/add-margin':await exchange.addMargin(symbol,idx,Number(b.margin));return ret({})
       case '/v5/order/cancel':await exchange.cancelOrder(symbol,b.orderId);return ret({})
-      case '/v5/order/create':return ret(await exchange.placeOrder({symbol,positionIdx:idx,side:b.side,qty:b.qty,reduceOnly:b.reduceOnly,orderLinkId:b.orderLinkId,
-       ...(b.stopLoss&&{stopLoss:Number(b.stopLoss)}),...(b.takeProfit&&{takeProfit:Number(b.takeProfit)})}))
+      case '/v5/order/create':return ret({...await exchange.placeOrder({symbol,positionIdx:idx,side:b.side,qty:b.qty,reduceOnly:b.reduceOnly,orderLinkId:b.orderLinkId,
+       ...(b.stopLoss&&{stopLoss:Number(b.stopLoss)}),...(b.takeProfit&&{takeProfit:Number(b.takeProfit)})}),orderLinkId:b.orderLinkId})
       default:assert.fail('Unexpected write '+path)
      }
     }
