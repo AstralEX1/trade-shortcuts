@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { encodeEngineRequest, engineWrites, sameEngineWrite, validEngineRequest, type EngineRequest } from '../../shared/engine-wire.ts'
+import { encodeEngineRequest, engineWrites, sameEngineWrite, validEngineRequest } from '../../shared/engine-wire.ts'
 import { createEngineBroker } from '../src/engine-broker.ts'
 import type { Proposal, Terms } from '../src/types.ts'
 const proposal = (terms: Terms, targetKey = 'pos:ETHUSDT:0:1') => ({ id:'p', status:'PENDING', expiresAt:100000, terms, targetKey, simulated:false } as Proposal)

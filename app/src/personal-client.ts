@@ -185,21 +185,24 @@ export function createPersonalClient(o: {
       try {
         const { jobs } = await call<{ jobs: EngineJob[] }>('engine-work', c.token, {})
         if (!active() || !Array.isArray(jobs) || jobs.length > 8) return
-        const replies: {id:string; envelope:Awaited<ReturnType<typeof envelope>>}[] = []
+        const replies: {id:string; envelope:Awaited<ReturnType<typeof envelope>>; allowed:()=>boolean}[] = []
         for (const job of jobs) {
           if (!active() || !job || !/^[a-f0-9-]{36}$/.test(job.id) || !validEngineRequest(job.request) ||
             !Number.isSafeInteger(job.issuedAt) || !Number.isSafeInteger(job.expiresAt) || job.issuedAt > serverNow() + 500 || job.expiresAt <= serverNow()) continue
+          let allowed = active
           if (job.request.method === 'POST') {
             const g = grant
             const expected = g?.writes[g.next]
             if (!g || g.mark !== mark || g.id !== job.proposalId || !expected || g.expiresAt <= serverNow() || !sameEngineWrite(expected, job.request)) continue
             g.next++
+            allowed = () => active() && grant === g && g.expiresAt > serverNow()
           } else if (job.proposalId !== undefined) continue
           const signed = await envelope(c, {kind:'engine',request:job.request})
-          if (!active() || job.expiresAt <= serverNow()) return
-          replies.push({id:job.id,envelope:signed})
+          if (!allowed() || job.expiresAt <= serverNow()) continue
+          replies.push({id:job.id,envelope:signed,allowed})
         }
-        if (active() && replies.length) await call('engine-reply',c.token,{replies})
+        const authorized = replies.filter(r=>r.allowed()).map(({id,envelope})=>({id,envelope}))
+        if (active() && authorized.length) await call('engine-reply',c.token,{replies:authorized})
       } catch(error) {
         if (error instanceof RelayError && error.status === 404) endSession(c)
       } finally { servicingEngine = false }

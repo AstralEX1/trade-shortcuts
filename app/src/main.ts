@@ -934,15 +934,19 @@ async function confirmCard(card: Proposal, voiceAttempt?: number) {
   execId = ''
   doneAt = 0
   review = ''
-  await draw()
-  if (voiceAttempt !== undefined && (voiceAttempt !== micAttempt || !canUseVoice())) {
+  const send = async () => {
+    await draw()
+    if (personal && fullPersonal() && (!personalHostVisible || !personalWindowVisible || !wear.inUse || document.hidden || quit || exiting !== 'none')) throw new Error('Review ended')
+    if (voiceAttempt !== undefined && (voiceAttempt !== micAttempt || !canUseVoice())) {
     if (outcome === o) outcome = null
     note('Stopped · nothing sent')
-    return draw()
+      await draw()
+      throw new Error('Review ended')
+    }
+    return api.confirm(card.id, `lens:${card.id}`)
   }
   try {
-    // One key per card: a second tap after a lost reply gets the same execution back, never a second order.
-    const r = personal && fullPersonal() ? await personal.confirmEngine(card, () => api.confirm(card.id, `lens:${card.id}`)) : await api.confirm(card.id, `lens:${card.id}`)
+    const r = personal && fullPersonal() ? await personal.confirmEngine(card, send) : await send()
     if (outcome !== o) return
     if (r.executionId) execId = r.executionId
     else o.message = r.message // "Expired, nothing sent", "Replaced by a newer proposal, nothing sent"

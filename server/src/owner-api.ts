@@ -40,16 +40,24 @@ export function ownerApi(
     reading = next
     return next
   }
+  const pending = new Set<Promise<void>>()
+  let closing: Promise<void> | undefined
   return {
     store, broker: full?.broker,
     async handle(req: Parameters<typeof handle>[0], res: Parameters<typeof handle>[1]) {
-      if (req.method === 'GET' && /^\/api\/(?:state|notifications|positions|orders\/open)(?:\?|$)/.test(req.url ?? '')) await refresh()
-      return handle(req, res)
+      if (closing || !active()) throw new HttpError(404, 'Session ended')
+      const task = (async () => {
+        if (req.method === 'GET' && /^\/api\/(?:state|notifications|positions|orders\/open)(?:\?|$)/.test(req.url ?? '')) await refresh()
+        await handle(req,res)
+      })()
+      pending.add(task)
+      try { await task } finally { pending.delete(task) }
     },
     close() {
+      if (closing) return closing
       full?.broker.close()
-      if (reading) void reading.then(store.close, store.close)
-      else store.close()
+      closing = Promise.allSettled([...pending, ...(reading ? [reading] : [])]).then(() => { store.close() })
+      return closing
     },
   }
 }

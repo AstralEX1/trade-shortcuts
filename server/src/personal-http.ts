@@ -748,9 +748,12 @@ export function createPersonalServer(o: {
       const route = req.method + ' ' + path.slice(PERSONAL_PREFIX.length)
       const token = req.headers.authorization?.match(/^Bearer (.+)$/)?.[1]
       if (route !== 'POST session' && (!token || !isToken.test(token))) throw missing()
-      for (const [digest, runtime] of owners) {
-        if (!journal.session(digest)) { runtime.close(); owners.delete(digest) }
-      }
+      await Promise.all([...owners].map(async ([digest,runtime]) => {
+        if (!journal.session(digest)) {
+          await runtime.close()
+          if (owners.get(digest)===runtime) owners.delete(digest)
+        }
+      }))
       if (ownerPath) {
         const digest = sha(token!)
         const session = journal.session(digest)

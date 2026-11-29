@@ -54,7 +54,7 @@ export function validEngineRequest(value: unknown): value is EngineRequest {
 export function encodeEngineRequest(r: EngineRequest): { method: 'GET' | 'POST'; path: string; payload: string } {
   if (!validEngineRequest(r)) throw new Error('Invalid engine operation')
   const params = { ...r.params, ...(r.path === '/v5/order/create' && r.method === 'POST' && { slippageToleranceType: 'Percent', slippageTolerance: '0.50' }) }
-  const ordered = Object.fromEntries(Object.entries(params).sort(([a],[b]) => a.localeCompare(b)))
+  const ordered = Object.fromEntries(Object.entries(params).sort(([a],[b]) => a < b ? -1 : a > b ? 1 : 0))
   return { method: r.method, path: r.path, payload: r.method === 'GET' ? new URLSearchParams(Object.entries(ordered).map(([k,v])=>[k,String(v)])).toString() : JSON.stringify(ordered) }
 }
 const post = (path: string, params: Params): EngineRequest => ({ method: 'POST', path, params: { category: 'linear', ...params } })
