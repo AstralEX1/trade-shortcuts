@@ -309,6 +309,7 @@ try {
     assert.equal(execution.filledQty, 0.004)
     await saveScreenshot('filled-receipt')
     await until('History visible in the phone UI', () => phases.has('history-visible'))
+    await wait(750)
     await saveScreenshot('history', 'webview')
     outcome = 'passed'
     if (demoScenario) {

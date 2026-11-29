@@ -111,7 +111,7 @@ Trade Shortcuts is an **Even Hub Plugin**. The phone runs the plugin and interpr
 
 **Local Testnet pilot.** Connect one Personal Testnet key, configure a liquidation-distance shortcut and review a capped BTCUSDT close on G2. Try Demo uses a shared Testnet account prepared by the operator. The browser demo uses paper positions. [Try Demo preparation](docs/judge-testing.md#hybrid-lite-testnet-rehearsal) covers one judge at a time. Physical G2/R1, installed iOS and Android, and authenticated exchange execution remain release checks. [Run the Hybrid pilot](docs/hybrid-lite-plan.md#run-the-hybrid-pilot-locally)
 
-![Target architecture showing local Personal signing, the shared Demo signer and Cloud reconciliation](assets/hybrid-lite.svg)
+![Hybrid Lite architecture showing G2/R1, phone-local signing, Trade Shortcuts Cloud and Bybit Testnet](assets/hybrid-lite.svg)
 
 | Experience | What the trader does | Where the credential and data go |
 | --- | --- | --- |
