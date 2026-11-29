@@ -389,6 +389,9 @@ export function createStore(path: string, clock: () => number = Date.now) {
           if (!old) run('INSERT INTO meta VALUES (?, ?)', key, String(row.mode))
           else if (old.value !== row.mode) run('UPDATE meta SET value = ? WHERE key = ?', 'conflict', key)
         }
+        run(`DELETE FROM personal_sessions WHERE account_id IS NOT NULL AND EXISTS (
+          SELECT 1 FROM meta WHERE key = 'hybrid-account-mode:' || personal_sessions.account_id AND value = 'conflict'
+        )`)
       })
       return {
         createSession(digest: string, resumeDigest: string, owner: string, mode: HybridMode) {
