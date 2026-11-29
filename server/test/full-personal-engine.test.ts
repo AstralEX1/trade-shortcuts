@@ -66,6 +66,8 @@ test('full Personal HTTP engine executes the original action catalog through loc
   scenario.prepare?.(exchange,now)
   const journal=createStore(':memory:',clock)
   let writes:string[]=[]
+  let cancelledId: string | null = null
+  let cancellationVisible = false
   let personalTrading = true
   const ret=(result:unknown)=>Response.json({retCode:0,result})
   const page=(list:unknown[])=>ret({category:'linear',list,nextPageCursor:''})
@@ -84,7 +86,7 @@ test('full Personal HTTP engine executes the original action catalog through loc
       case '/v5/position/set-leverage':await exchange.setLeverage(symbol,Number(b.buyLeverage));return ret({})
       case '/v5/position/trading-stop':if(b.stopLoss) await exchange.setStop(symbol,idx,Number(b.stopLoss));else await exchange.setTakeProfit(symbol,idx,Number(b.takeProfit));return ret({})
       case '/v5/position/add-margin':await exchange.addMargin(symbol,idx,Number(b.margin));return ret({})
-      case '/v5/order/cancel':await exchange.cancelOrder(symbol,b.orderId);return ret({})
+      case '/v5/order/cancel':await exchange.cancelOrder(symbol,b.orderId);cancelledId=b.orderId;return ret({orderId:b.orderId})
       case '/v5/order/create':return ret({...await exchange.placeOrder({symbol,positionIdx:idx,side:b.side,qty:b.qty,reduceOnly:b.reduceOnly,orderLinkId:b.orderLinkId,
        ...(b.stopLoss&&{stopLoss:Number(b.stopLoss)}),...(b.takeProfit&&{takeProfit:Number(b.takeProfit)})}),orderLinkId:b.orderLinkId})
       default:assert.fail('Unexpected write '+path)
@@ -101,6 +103,7 @@ test('full Personal HTTP engine executes the original action catalog through loc
      }
      case '/v5/order/realtime':case '/v5/order/history':{
       const id=req.url.searchParams.get('orderId')??req.url.searchParams.get('orderLinkId')
+      if(id && id===cancelledId)return page([{orderId:id,orderStatus:cancellationVisible?'Cancelled':'New',cumExecQty:'0',avgPrice:'0'}])
       if(id){const p=exchange.placed.get(id);return page(p?[{orderId:p.orderId,orderStatus:p.status,cumExecQty:String(p.cumExecQty),avgPrice:String(p.avgPrice)}]:[])}
       return page(exchange.orders.map(o=>({...o,orderStatus:o.status,createdTime:String(o.createdAt)})))
      }
@@ -160,7 +163,7 @@ test('full Personal HTTP engine executes the original action catalog through loc
   if(scenario.action.type==='NOTIFY'){
    await owner('/proposals/'+card.id+'/dismiss',{by:'glasses'})
   }else{
-   const confirm=()=>owner<{ok:boolean;executionId?:string;message:string}>('/proposals/'+card.id+'/confirm',{idempotencyKey:'lens:'+card.id})
+   const confirm=()=>owner<{ok:boolean;executionId?:string;message:string;status?:string}>('/proposals/'+card.id+'/confirm',{idempotencyKey:'lens:'+card.id})
    if(scenario.label==='Personal emergency pause after review') personalTrading=false
    const done=await client.confirmEngine(card,confirm)
    if(scenario.label==='Personal emergency pause after review'){
@@ -171,6 +174,16 @@ test('full Personal HTTP engine executes the original action catalog through loc
    }
    assert.equal(done.ok,true,done.message)
    assert.ok(done.executionId)
+   if(scenario.action.type==='CANCEL_ORDER'){
+    assert.equal(done.status,'ACKNOWLEDGED')
+    now+=2500
+    await owner('/state?client=lens')
+    assert.equal((await owner<{status:string}>('/executions/'+done.executionId)).status,'ACKNOWLEDGED')
+    cancellationVisible=true
+    now+=10000
+    await owner('/state?client=lens')
+    assert.equal((await owner<{status:string}>('/executions/'+done.executionId)).status,'APPLIED')
+   }
    const again=await confirm()
    assert.equal(again.executionId,done.executionId)
   }
