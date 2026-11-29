@@ -74,7 +74,7 @@ export type PersonalSnapshot = {
 export type PersonalBalance = { equity: number; available: number; observedAt: number }
 export type PersonalMonitorTicket = PersonalTicket & { withBalance?: true }
 export type PersonalMonitorResult = { monitor: PersonalSnapshot; balance?: PersonalBalance | null; review?: PersonalReview | null }
-export type PersonalReview = { id: string; orderLinkId: string; expiresAt: number; snapshot: PersonalSnapshot & { position: PersonalPosition }; rule?: { id: string; version: number; title: string; reason: string } }
+export type PersonalReview = { id: string; orderLinkId: string; expiresAt: number; closePercent?: string; snapshot: PersonalSnapshot & { position: PersonalPosition }; rule?: { id: string; version: number; title: string; reason: string } }
 export type PersonalTicket = { ticket: string; issuedAt: number }
 export type PersonalReceipt = {
   id: string; proposalId: string; orderLinkId: string; requestedQty: string
@@ -114,9 +114,26 @@ export function samePersonalPosition(a: PersonalSnapshot, b: PersonalSnapshot) {
     x.qtyStep === y.qtyStep && x.minQty === y.minQty && x.maxQty === y.maxQty && x.minNotional === y.minNotional
 }
 
+export function personalCloseQty(p: PersonalPosition, percent = '100'): string | null {
+  if (!validPersonalPosition(p) || !personalDecimal(percent) || Number(percent) <= 0 || Number(percent) > 100) return null
+  if (Number(percent) === 100) return p.qty
+  const step = decimalUnits(p.qtyStep)
+  const qty = (decimalUnits(p.qty) * decimalUnits(percent) / 10_000_000_000n / step) * step
+  if (qty < decimalUnits(p.minQty) || qty > decimalUnits(p.maxQty) ||
+      qty * decimalUnits(p.markPrice) < decimalUnits(p.minNotional) * 100_000_000n) return null
+  const digits = qty.toString().padStart(9, '0')
+  return (digits.slice(0, -8) + '.' + digits.slice(-8)).replace(/0+$/, '').replace(/\.$/, '')
+}
+
+export function validPersonalReview(review: PersonalReview) {
+  return !!review?.snapshot?.position && personalCloseQty(review.snapshot.position, review.closePercent) !== null
+}
+
 export function personalClose(review: PersonalReview): PersonalOperation {
   const p = review.snapshot.position
-  return { kind: 'reduceOnlyMarketClose', symbol: p.symbol, positionIdx: p.positionIdx, qty: p.qty,
+  const qty = personalCloseQty(p, review.closePercent)
+  if (qty === null) throw new Error('Invalid close quantity')
+  return { kind: 'reduceOnlyMarketClose', symbol: p.symbol, positionIdx: p.positionIdx, qty,
     side: p.side === 'Buy' ? 'Sell' : 'Buy', orderLinkId: review.orderLinkId }
 }
 

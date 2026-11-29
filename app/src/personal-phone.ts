@@ -108,7 +108,7 @@ export function mountPersonalPhone(root: HTMLElement, client: ReturnType<typeof 
       'Position read at ' + new Date(snapshot.observedAt).toLocaleTimeString(),
     ].filter(Boolean).join(' · ') : ''
     guidance.textContent = outsideLimit ? 'Position is outside the pilot close limits.' : mode === 'personal'
-      ? 'Shortcuts support liquidation distance → Close 100% on G2.' : relayIp ? `Use relay IP for the Testnet key allowlist: ${relayIp}` : ''
+      ? 'Shortcuts support liquidation distance and profit/loss → percentage close on G2.' : relayIp ? `Use relay IP for the Testnet key allowlist: ${relayIp}` : ''
     clock.textContent = clockOffsetMs === null ? '' : `Relay clock offset estimate ${clockOffsetMs} ms`
     if (shownHistory !== rows) {
       shownHistory = rows

@@ -167,8 +167,8 @@ test('Personal HTTP relay isolates owners and journals a single uncertain write,
   const templates = await fetch(url.replace('/api/v1/personal/', '') + '/api/v1/owner/templates', {
     headers: { authorization: 'Bearer ' + token },
   }).then(res => res.json())
-  assert.equal(templates.length, 1)
-  assert.deepEqual(templates[0].draft.action, { type: 'CLOSE_POSITION', percent: '100' })
+  assert.equal(templates.length, 2)
+  assert.deepEqual(templates[0].draft.action, { type: 'CLOSE_POSITION', percent: '50' })
   const created = await fetch(url.replace('/api/v1/personal/', '') + '/api/v1/owner/shortcuts', {
     method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer ' + token },
     body: JSON.stringify({ name: 'Risk close', scope: { type: 'ALL_POSITIONS' },
@@ -188,6 +188,7 @@ test('Personal HTTP relay isolates owners and journals a single uncertain write,
   const automatic = await call('read', { ticket: autoTicket, envelopes: [signedAccount(), signedPosition()] }, token)
   assert.equal(automatic.review?.rule?.title, 'Risk close')
   assert.equal(automatic.review.snapshot.position.qty, '0.004')
+  assert.equal(automatic.review.closePercent, '100')
   assert.equal(writes, 0)
   const reservedAuto = await call('reserve', { proposalId: automatic.review.id }, token)
   livePosition = { ...position, liqPrice: '40000' }

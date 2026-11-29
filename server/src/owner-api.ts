@@ -15,11 +15,8 @@ const offline: Exchange = {
   placeOrder: paused, cancelOrder: paused, order: paused,
 }
 
-const liquidation = TEMPLATES.find(template => template.id === 'tpl_6')!
-const personalTemplates: Template[] = [{
-  ...liquidation, sub: 'Near liquidation · full close',
-  draft: { ...liquidation.draft, action: { type: 'CLOSE_POSITION', percent: '100' } },
-}]
+const personalTemplates: Template[] = TEMPLATES.filter(t => t.draft.action.type === 'CLOSE_POSITION' &&
+  t.draft.conditions.items.every(c => c.type === 'NEAR_LIQUIDATION' || c.type === 'PROFIT' || c.type === 'LOSS'))
 
 export function ownerApi(
   store: Store, clock: () => number, active: () => boolean, market?: HybridMarket, reader?: HybridPrivateReads, personal = false,

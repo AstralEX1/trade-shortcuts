@@ -241,7 +241,7 @@ export function createApiHandler(d: ApiDependencies, scope?: { active(): boolean
           const b = await json(req)
           const rule = store.getShortcut(id)
           if (verb === 'enable' && rule && scope?.supports && !scope.supports(rule)) {
-            throw new HttpError(409, 'Personal Testnet supports liquidation-distance rules that close 100% on G2')
+            throw new HttpError(409, 'Personal Testnet currently supports liquidation-distance and profit/loss position-close rules on G2')
           }
           return send(res, 200, tile(store.setEnabled(id, verb === 'enable', b.version === undefined ? undefined : version(b.version))))
         }

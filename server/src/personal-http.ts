@@ -2,7 +2,7 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { createServer } from 'node:http'
 import {
   PERSONAL_BALANCE_INTERVAL_MS, PERSONAL_FRESH_MS, personalDecimal, PERSONAL_KEY_ID, PERSONAL_ORDER_REF, PERSONAL_PREFIX, PERSONAL_REVIEW_MS, PERSONAL_SYMBOL, PERSONAL_WINDOW_MS,
-  encodeOperation, personalClose, samePersonalPosition, validPersonalPosition,
+  encodeOperation, personalClose, personalCloseQty, samePersonalPosition, validPersonalPosition,
   OWNER_API_PREFIX, type PersonalEnvelope, type PersonalMonitorResult, type PersonalOperation, type PersonalReceipt, type PersonalReview, type PersonalSnapshot,
 } from '../../shared/personal-wire.ts'
 import { closeProposal, saveExecutionOutcome } from './execute.ts'
@@ -10,7 +10,7 @@ import { HttpError, readBody, send } from './http.ts'
 import { createPersonalBybit, PersonalBybitError, PersonalRequestNotSent, type PersonalRequest } from './personal-bybit.ts'
 import { bestPersonalOrderEvidence, personalBalance, personalPosition, validOrderId, verifyPersonalKey } from './personal-state.ts'
 import { ownerApi } from './owner-api.ts'
-import { evaluatePersonalRules, personalRuleMatches, personalRuleSupported, personalRuleTarget } from './personal-rules.ts'
+import { evaluatePersonalRules, personalRuleMatches, personalRuleSupported, personalRuleTarget, personalRiskFacts, type PersonalRiskFacts } from './personal-rules.ts'
 import type { createStore } from './store.ts'
 import type { Execution, Proposal } from './types.ts'
 import type { DemoSigner } from './demo-snapshot.ts'
@@ -172,11 +172,11 @@ export function createPersonalServer(o: {
     }
   }
 
-  function makeReview(owner: string, accountId: string, snapshot: PersonalSnapshot, rule?: PersonalReview['rule']) {
+  function makeReview(owner: string, accountId: string, snapshot: PersonalSnapshot, rule?: PersonalReview['rule'], closePercent?: string) {
     if (!snapshot.position || !validPersonalPosition(snapshot.position)) {
       throw new HttpError(422, 'A one-way BTCUSDT position within the Testnet size cap is required')
     }
-    if (!validPersonalPosition(snapshot.position)) throw new HttpError(422, 'Position size or limits prevent a pilot close')
+    if (personalCloseQty(snapshot.position, closePercent) === null) throw new HttpError(422, 'Close quantity is below the exchange minimum or outside limits')
     if (store.openExecutions().some(e => e.exchangeAccountId === accountId && !terminal(e))) throw new HttpError(409, 'Resolve the previous execution in History first')
     for (const [id] of reviews) {
       const before = store.proposal(id)
@@ -186,7 +186,7 @@ export function createPersonalServer(o: {
       }
     }
     const id = randomUUID()
-    const review: PersonalReview = { id, orderLinkId: 'hl-' + randomBytes(16).toString('hex'), expiresAt: clock() + PERSONAL_REVIEW_MS, ...(rule && { rule }),
+    const review: PersonalReview = { id, orderLinkId: 'hl-' + randomBytes(16).toString('hex'), expiresAt: clock() + PERSONAL_REVIEW_MS, ...(rule && { rule }), ...(closePercent !== undefined && { closePercent }),
       snapshot: { ...snapshot, position: snapshot.position } }
     const p = snapshot.position
     const order = personalClose(review)
@@ -232,7 +232,7 @@ export function createPersonalServer(o: {
       owner.settings().notifications.glasses ? rule : null
   }
 
-  function automaticReview(owner: string, accountId: string, digest: string, snapshot: PersonalSnapshot, liqPrice: number | null) {
+  function automaticReview(owner: string, accountId: string, digest: string, snapshot: PersonalSnapshot, liqPrice: number | null, risk: PersonalRiskFacts) {
     const rules = ownerRuntime(digest).store
     const target = personalRuleTarget(rules, snapshot)
     for (const card of reviews.values()) {
@@ -240,17 +240,18 @@ export function createPersonalServer(o: {
       if (pending?.shortcutId !== owner || pending.status !== 'PENDING') continue
       if (!card.rule) return null
       const rule = liveRule(card, digest)
-      if (rule && samePersonalPosition(card.snapshot, snapshot) && personalRuleMatches(rule, snapshot, liqPrice, clock())) return card
+      if (rule && samePersonalPosition(card.snapshot, snapshot) && personalRuleMatches(rule, snapshot, liqPrice, clock(), risk)) return card
       closeProposal(store, pending, 'SUPERSEDED', 'Rule terms changed')
       reviews.delete(card.id)
     }
     if (!target || store.openExecutions().some(e => e.exchangeAccountId === accountId && !terminal(e))) return null
     let created: PersonalReview | null = null
     evaluatePersonalRules(rules, snapshot, target, liqPrice, clock(), (rule, reason) => {
+      if (rule.action.type !== 'CLOSE_POSITION') return
       created = makeReview(owner, accountId, snapshot, {
         id: rule.id, version: rule.version, title: rule.name ?? 'Close position', reason,
-      })
-    })
+      }, rule.action.percent)
+    }, risk)
     return created
   }
 
@@ -333,9 +334,10 @@ export function createPersonalServer(o: {
         return { connection: snapshot }
       }
       const rawPosition = (positions.value as { list: Body[] }).list[0]
+      const risk = personalRiskFacts(rawPosition)
       const liqPrice = personalDecimal(rawPosition?.liqPrice) && Number(rawPosition.liqPrice) > 0 ? Number(rawPosition.liqPrice) : null
       if (t.purpose === 'monitor') return {
-        monitor: snapshot, review: automaticReview(t.owner, accountId, tokenDigest, snapshot, liqPrice), ...(wantsBalance && { balance: wallet.status === 'fulfilled' ? wallet.value ?? null : null }),
+        monitor: snapshot, review: automaticReview(t.owner, accountId, tokenDigest, snapshot, liqPrice, risk), ...(wantsBalance && { balance: wallet.status === 'fulfilled' ? wallet.value ?? null : null }),
       } satisfies PersonalMonitorResult
       if (t.purpose === 'review') return { review: makeReview(t.owner, accountId, snapshot) }
       const p = requireProposal(t.owner, t.proposalId)
@@ -345,7 +347,7 @@ export function createPersonalServer(o: {
         !samePersonalPosition(card.snapshot, snapshot)) throw changed()
       if (card.rule) {
         const rule = liveRule(card, tokenDigest)
-        if (!rule || !personalRuleMatches(rule, snapshot, liqPrice, clock())) throw changed()
+        if (!rule || !personalRuleMatches(rule, snapshot, liqPrice, clock(), risk)) throw changed()
       }
       fresh.set(p.id, { at, keyDigest: t.keyDigest })
       return { evidence: snapshot }

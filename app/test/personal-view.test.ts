@@ -40,3 +40,15 @@ test('Demo on G2 offers no trade from the read-only screen', async () => {
   assert.equal(screen.choices.length, 0)
   assert.equal(screen.text.risk, 'Read-only preview')
 })
+
+test('Personal G2 shows the actual rounded partial-close quantity before confirmation', async () => {
+  const { personalScreen } = await import('../src/view.ts')
+  const review: PersonalReview = {
+    id: 'partial', orderLinkId: 'hl-' + 'a'.repeat(32), expiresAt: 10, closePercent: '50',
+    snapshot: { account: '…2345', observedAt: 1, position: { symbol: 'BTCUSDT', side: 'Buy', positionIdx: 0,
+      epoch: '1', qty: '0.005', markPrice: '50000', qtyStep: '0.001', minQty: '0.001', maxQty: '100', minNotional: '5' } },
+  }
+  const screen = personalScreen({ review, cursor: undefined, mode: 'personal', status: '' })
+  assert.match(screen.text.opt2, /Close 50% · 0.002 BTC/)
+  assert.equal(screen.at, 0)
+})
