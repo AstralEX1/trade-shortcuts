@@ -1,67 +1,75 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="960" height="592" viewBox="0 0 960 592" role="img" aria-labelledby="title desc">
-  <title id="title">Trade Shortcuts Hybrid Lite target architecture</title>
-  <desc id="desc">G2 and R1 send confirmation or dismissal to the installed plugin. Personal credentials sign on the phone. The Cloud relay forwards signed requests, while a separate Demo signer serves a shared Testnet account. Cloud evaluates rules and reconciles private account evidence into session History.</desc>
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="760" viewBox="0 0 720 760" role="img" aria-labelledby="title desc">
+  <title id="title">Trade Shortcuts — Hybrid Lite</title>
+  <desc id="desc">Even G2 and R1 interact with the Even Hub plugin on the phone. The Personal secret stays on the phone, which signs private requests. Trade Shortcuts Cloud evaluates rules, forwards signed requests, signs Demo requests with its own key and records History. Bybit Testnet provides exchange data and executes confirmed requests.</desc>
   <defs>
-    <marker id="tip" viewBox="0 0 8 8" refX="6.5" refY="4" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L8 4L0 8Z" fill="#446958"/></marker>
+    <marker id="arrow" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto-start-reverse"><path d="M0 0L6 3.5L0 7Z" fill="#64748b"/></marker>
     <style>
-      text {font-family:Arial,Helvetica,sans-serif;fill:#182a22}
-      .band {fill:#fff;stroke:#b5c5ba;stroke-width:1.4}
-      .card {fill:#f1f6f2;stroke:#c8d7cc}
-      .scope {font-weight:700;font-size:17px}
-      .head {font-weight:700;font-size:17px}
-      .line {font-size:15px;fill:#344b3f}
-      .edge {font-size:13px;fill:#385343}
-      .wire {fill:none;stroke:#446958;stroke-width:1.8;marker-end:url(#tip)}
-      .two {marker-start:url(#tip)}
+      text {font-family:system-ui,-apple-system,BlinkMacSystemFont,Arial,sans-serif;fill:#253345}
+      .head {font-size:21px;font-weight:650}
+      .sub {font-size:15px;fill:#475569}
+      .edge {font-size:14px;fill:#475569}
+      .wire {fill:none;stroke:#64748b;stroke-width:1.6;marker-end:url(#arrow);marker-start:url(#arrow)}
+      .icon {fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+      .cell {fill:#eaf1fb;stroke:#cbdcf0}
     </style>
   </defs>
-  <rect width="960" height="592" rx="15" fill="#f8faf7"/>
-  <rect x="23" y="16" width="914" height="51" rx="9" fill="#173a2c"/>
-  <text x="43" y="48" class="scope" style="fill:#fff">Even Realities G2 / R1</text>
-  <text x="290" y="48" class="line" style="fill:#eff6ed">Review exact terms · confirm or dismiss · see the result</text>
-  <path d="M480 70V100" class="wire two"/><text x="495" y="90" class="edge">Even SDK</text>
+  <rect width="720" height="760" rx="18" fill="#ffffff"/>
+  <text x="360" y="33" text-anchor="middle" font-size="24" font-weight="700">Trade Shortcuts · Hybrid Lite</text>
+  <text x="360" y="56" text-anchor="middle" class="sub">Target architecture</text>
 
-  <rect x="23" y="103" width="914" height="130" rx="10" class="band"/>
-  <text x="42" y="130" class="scope">User’s phone · installed Even Hub Plugin</text>
-  <rect x="41" y="144" width="280" height="71" rx="7" class="card"/>
-  <text x="53" y="169" class="head">Personal Testnet</text>
-  <text x="53" y="190" class="line">Local validator and HMAC signer</text>
-  <text x="53" y="208" class="line">User secret stays in memory</text>
-  <rect x="337" y="144" width="262" height="71" rx="7" class="card"/>
-  <text x="349" y="169" class="head">Try Demo</text>
-  <text x="349" y="190" class="line">No credentials to enter</text>
-  <text x="349" y="208" class="line">Confirm on the same G2 card</text>
-  <rect x="615" y="144" width="303" height="71" rx="7" class="card"/>
-  <text x="627" y="169" class="head">Plugin UI</text>
-  <text x="627" y="190" class="line">Edit rules · display verified terms</text>
-  <text x="627" y="208" class="line">Show monitoring state and History</text>
+  <rect x="191" y="76" width="338" height="69" rx="12" fill="#f8fafc" stroke="#aab4c0"/>
+  <g class="icon" stroke="#64748b" transform="translate(213 95)">
+    <rect x="0" y="4" width="18" height="13" rx="4"/><rect x="24" y="4" width="18" height="13" rx="4"/>
+    <path d="M18 9Q21 5 24 9M0 7L-3 3M42 7L45 3"/>
+  </g>
+  <text x="275" y="104" class="head">Even G2 / R1</text>
+  <text x="275" y="126" class="sub">Alerts &amp; confirmation</text>
+  <path d="M360 145V216" class="wire"/>
+  <text x="346" y="169" text-anchor="end" class="edge">Even SDK</text>
 
-  <path d="M57 236V278" class="wire"/><text x="69" y="261" class="edge">Signed reads / confirmed write</text>
-  <path d="M351 236V278" class="wire"/><text x="363" y="261" class="edge">Confirmed Demo action</text>
-  <path d="M630 278V236" class="wire"/><text x="642" y="261" class="edge">Proposals and execution results</text>
+  <rect x="66" y="187" width="588" height="460" rx="16" fill="none" stroke="#aab4c0" stroke-dasharray="6 5"/>
+  <rect x="80" y="178" width="174" height="20" rx="4" fill="#fff"/>
+  <text x="88" y="192" font-size="13" font-weight="650" fill="#64748b">TRADE SHORTCUTS</text>
 
-  <rect x="23" y="281" width="914" height="185" rx="10" class="band"/>
-  <text x="42" y="308" class="scope">Trade Shortcuts Cloud · HTTPS · self-managed VPS</text>
-  <rect x="41" y="322" width="280" height="73" rx="7" class="card"/>
-  <text x="53" y="347" class="head">Restricted relay</text>
-  <text x="53" y="369" class="line">Validate typed operations</text>
-  <text x="53" y="387" class="line">Forward exact signed bytes</text>
-  <rect x="337" y="322" width="262" height="73" rx="7" class="card"/>
-  <text x="349" y="347" class="head">Demo signer</text>
-  <text x="349" y="369" class="line">Cloud-owned Testnet key</text>
-  <text x="349" y="387" class="line">Shared account · serialized writes</text>
-  <rect x="615" y="322" width="303" height="73" rx="7" class="card"/>
-  <text x="627" y="347" class="head">Account state and rule engine</text>
-  <text x="627" y="369" class="line">Compute PnL and ROI</text>
-  <text x="627" y="387" class="line">Evaluate rules · issue proposals</text>
-  <path d="M182 396V413M468 396V413M767 413V397" class="wire"/>
-  <rect x="41" y="413" width="877" height="39" rx="6" fill="#e0eee3"/>
-  <text x="53" y="438" class="line">Private snapshots and fills → execution reconciliation → SQLite · rules, proposals and History per session</text>
+  <rect x="92" y="216" width="536" height="116" rx="12" fill="#f0f8f2" stroke="#64a67b"/>
+  <g class="icon" stroke="#257a46" transform="translate(114 234)">
+    <rect x="0" y="0" width="25" height="38" rx="5"/><path d="M9 32H16"/>
+  </g>
+  <text x="159" y="251" class="head">Even Hub Plugin</text>
+  <text x="159" y="274" class="sub">User interface · Local signing</text>
+  <rect x="111" y="290" width="498" height="27" rx="6" fill="#dcefe1"/>
+  <g class="icon" stroke="#257a46" transform="translate(132 296)"><rect x="0" y="5" width="13" height="10" rx="2"/><path d="M3 5V3a3.5 3.5 0 0 1 7 0v2"/></g>
+  <text x="360" y="309" text-anchor="middle" font-size="15" font-weight="550" style="fill:#25643b">Personal API secret · On device</text>
 
-  <path d="M57 469V521" class="wire two"/><text x="69" y="499" class="edge">Personal account REST</text>
-  <path d="M351 469V521" class="wire two"/><text x="363" y="499" class="edge">Shared account REST</text>
-  <path d="M630 521V469" class="wire"/><text x="642" y="499" class="edge">Public prices and instruments</text>
-  <rect x="23" y="524" width="914" height="51" rx="9" fill="#173a2c"/>
-  <text x="43" y="556" class="scope" style="fill:#fff">Bybit Testnet · V5 REST</text>
-  <text x="290" y="556" class="line" style="fill:#eff6ed">Exchange account state, orders and actual executions</text>
+  <path d="M360 332V409" class="wire"/>
+  <text x="344" y="360" text-anchor="end" class="edge">Signed requests ↓</text>
+  <text x="376" y="360" class="edge">↑ Data &amp; proposals</text>
+  <text x="376" y="380" class="edge">HTTPS</text>
+
+  <rect x="92" y="409" width="536" height="208" rx="12" fill="#f1f6fd" stroke="#7da5d3"/>
+  <g class="icon" stroke="#3978bc" transform="translate(115 427)">
+    <path d="M7 30a8 8 0 1 1 0-16 12 12 0 0 1 23-2 9 9 0 0 1 0 18Z"/>
+  </g>
+  <text x="167" y="444" class="head">Trade Shortcuts Cloud</text>
+  <text x="167" y="466" class="sub">Node.js · VPS</text>
+  <rect x="111" y="485" width="244" height="35" rx="6" class="cell"/>
+  <rect x="365" y="485" width="244" height="35" rx="6" class="cell"/>
+  <rect x="111" y="528" width="244" height="35" rx="6" class="cell"/>
+  <rect x="365" y="528" width="244" height="35" rx="6" class="cell"/>
+  <g font-size="15" text-anchor="middle">
+    <text x="233" y="508">Rule Engine</text>
+    <text x="487" y="508">Signed Relay</text>
+    <text x="233" y="551">Market &amp; Account Data</text>
+    <text x="487" y="551">Demo Signer</text>
+  </g>
+  <g class="icon" stroke="#3978bc" transform="translate(237 582)"><ellipse cx="10" cy="3" rx="10" ry="3"/><path d="M0 3V13a10 3 0 0 0 20 0V3M0 8a10 3 0 0 0 20 0"/></g>
+  <text x="269" y="596" class="sub">SQLite · Rules &amp; History</text>
+
+  <path d="M360 617V681" class="wire"/>
+  <text x="345" y="662" text-anchor="end" class="edge">API requests ↓</text>
+  <text x="375" y="662" class="edge">↑ Exchange data</text>
+  <rect x="191" y="681" width="338" height="62" rx="12" fill="#f8fafc" stroke="#aab4c0"/>
+  <g class="icon" stroke="#64748b" transform="translate(216 695)"><rect width="35" height="12" rx="3"/><rect y="16" width="35" height="12" rx="3"/><path d="M5 6H11M5 22H11M26 6H30M26 22H30"/></g>
+  <text x="275" y="705" class="head">Bybit Testnet</text>
+  <text x="275" y="728" class="sub">V5 REST API</text>
 </svg>

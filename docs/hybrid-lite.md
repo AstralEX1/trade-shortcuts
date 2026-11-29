@@ -2,6 +2,8 @@
 
 **Integrated Testnet pilot.** Personal signs account reads and confirmed BTCUSDT closes on the phone. The Cloud evaluates owner-scoped liquidation-distance rules from fresh Personal reads. Try Demo uses a capped close on the shared Testnet account. Installed iOS and Android qualification remains open. The [implementation plan](hybrid-lite-plan.md) defines the go/no-go test. The [existing engine reference](shortcuts-architecture.md) retains the rule, condition and UI semantics.
 
+![Hybrid Lite target architecture](../assets/hybrid-lite.svg)
+
 ## What exists and what must move
 
 At the initial architecture review, the assigned checkout was on `main` at `a7044b1` with pre-existing edits to the README, phone, sandbox and handoff. Public GitHub main resolved to `9cf5379`. The local integration branch joins the two histories and preserves public-main startup, reconciliation, notification cursor and fake-only authentication fixes. [Public baseline](https://github.com/AstralEX1/trade-shortcuts/tree/9cf5379aa0cd7787294e366be006446bf1f76293) · [Trade and lifecycle ADR at that revision](https://github.com/AstralEX1/trade-shortcuts/blob/9cf5379aa0cd7787294e366be006446bf1f76293/docs/adr/0001-trade-authorization-and-g2-lifecycle.md)
@@ -20,7 +22,7 @@ Deployment evidence recorded on 28 November: read-only systemd inspection showed
 
 **Installed plugin.** The phone owns Personal credentials, the exact terms rendered on G2, the review state and the decision to sign. R1 and G2 provide input through the Even bridge. A bridge event is software input. There is no verified hardware-attested proof for the server. In the official app, account connection alone authorizes the bounded private reads below. A write needs a separate foreground confirmation.
 
-**Trade Shortcuts Cloud.** One Node/TypeScript process on the existing self-managed VPS, SQLite on persistent disk, HTTPS at the reverse proxy. Cloud owns account state processing, PnL/ROI, market and rule evaluation, proposals, execution intent and History. Cloud can see private financial data, the API key identifier and short-lived signatures. It can suppress or falsify information if compromised. A server acknowledgement alone cannot establish a fill.
+**Trade Shortcuts Cloud (target responsibilities).** One Node/TypeScript process on the existing self-managed VPS, SQLite on persistent disk, HTTPS at the reverse proxy. Cloud owns account state processing, PnL/ROI, market and rule evaluation, proposals, execution intent and History. Cloud can see private financial data, the API key identifier and short-lived signatures. It can suppress or falsify information if compromised. A server acknowledgement alone cannot establish a fill. The integrated pilot currently supports the narrower rule and close path described under the Pilot contract; the diagram is not a claim that every target data feed or action is implemented.
 
 **Personal Testnet.** One system-generated HMAC key pair per connected account. Cloud never receives its secret. Only USDT-settled linear perpetuals, supported Unified account/margin modes, supported instruments and position slots are eligible. Block ambiguous or unsupported modes, permissions or missing risk inputs.
 

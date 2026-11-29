@@ -1,6 +1,6 @@
 # Setup
 
-For a fresh paper session with the Even Hub Simulator, follow [Run the demo](../README.md#run-the-demo). The steps below cover a persistent local account, device preview, and packaging.
+For a fresh paper session with the Even Hub Simulator, follow [Run the demo](../README.md#demo). The steps below cover a persistent local account, device preview, and packaging.
 
 ## Run the services separately
 
