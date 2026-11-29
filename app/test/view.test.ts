@@ -527,7 +527,7 @@ test('result: the receipt appears below the unchanged frame without becoming a c
   assert.deepEqual([sc.text.opt1, sc.text.opt2], ['0.05 → 0.025 BTC · liq 2.5% → 4.1%', ''])
   assert.equal(sc.tone.opt1, 2)
   assert.deepEqual(sc.choices, [])
-  assert.equal(sc.key, result({ execution: exec('FILLED', filled) }).key) // same key: the frame stays unchanged
+  assert.equal(sc.key, result({ execution: exec('FILLED', filled) }).key)
   assert.equal(result({ execution: exec('FILLED', filled) }).layout, 'alert')
   assert.equal(result({ execution: exec('SUBMITTING', { receipt: 'x' }) }).text.opt2, '') // Sent has no row at all
   const long = result({ execution: exec('FILLED', { ...filled, receipt: `123,456,789 → 0 1000PEPE${'X'.repeat(60)} · position closed` }) })
