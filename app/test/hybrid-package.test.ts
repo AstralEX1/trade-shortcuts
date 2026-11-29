@@ -56,3 +56,32 @@ test('Hybrid pack input rejects private files, symlinks and direct exchange clie
   writeFileSync(join(root, 'assets/app.js'), 'const relay = ' + JSON.stringify(origin) + '; fetch("https://api-testnet.bybit.com/v5/order/create")')
   assert.throws(() => verifyHybridPackInputs(root, manifest, origin), /exchange endpoint/)
 })
+
+test('Hybrid pack inputs accept bundled links and reject other external HTML and CSS resources', t => {
+  const root = dist(t)
+  const index = join(root, 'index.html')
+  const style = join(root, 'assets/app.css')
+  const entry = '<script type="module" src="/assets/app.js"></script>'
+  writeFileSync(join(root, 'assets/font.woff2'), 'Fixture font')
+  writeFileSync(style, '@font-face { src: url(./font.woff2) }')
+  writeFileSync(index, entry + '<link rel="stylesheet" href="/assets/app.css"><link rel="modulepreload" href="/assets/app.js"><link rel="icon" href="/favicon.svg">')
+  assert.doesNotThrow(() => verifyHybridPackInputs(root, manifest, origin))
+  for (const html of [
+    '<img src="https://other.example.invalid/image.png">',
+    '<img srcset="//other.example.invalid/image.png 1x">',
+    '<meta http-equiv="refresh" content="0; url=https://other.example.invalid/">',
+    '<style>body{background:url(//other.example.invalid/image.png)}</style>',
+  ]) {
+    writeFileSync(index, entry + html)
+    assert.throws(() => verifyHybridPackInputs(root, manifest, origin), /HTML/)
+  }
+  writeFileSync(index, entry)
+  for (const css of [
+    '@import "https://other.example.invalid/theme.css";',
+    'body{background: url(//other.example.invalid/image.png)}',
+    'body{background: url("/assets/missing.png")}',
+  ]) {
+    writeFileSync(style, css)
+    assert.throws(() => verifyHybridPackInputs(root, manifest, origin), /CSS/)
+  }
+})
