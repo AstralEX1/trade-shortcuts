@@ -41,11 +41,11 @@ Use `npm run demo -- --qr` for a paired G2 on a private Wi-Fi network. [Full jud
 
 Screens from the existing phone and Even Hub paper-simulator experience. [Demo clip](assets/demo.mp4).
 
-## Architecture · Hybrid Lite
+## Architecture 
 
 ![Trade Shortcuts Hybrid Lite architecture: Even G2, phone-local signing, Cloud rule engine and Bybit Testnet](assets/hybrid-lite.svg)
 
-Hybrid Testnet keeps the Personal API secret on the phone. Cloud processes account and market data, evaluates rules, relays signed requests and records execution evidence. Every trade requires explicit confirmation; Demo uses a separate operator-owned Testnet key. The paper browser demo is isolated and simulated.
+Keeps the Personal API secret on the phone. Cloud processes account and market data, evaluates rules, relays signed requests and records execution evidence. Every trade requires explicit confirmation; Demo uses a separate operator-owned Testnet key. The paper browser demo is isolated and simulated.
 
 | Mode | Availability |
 | --- | --- |
