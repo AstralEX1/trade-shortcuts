@@ -58,6 +58,18 @@ body{font-family:Manrope,system-ui,-apple-system,"Segoe UI",Arial,sans-serif}
 .sl #shortcut-builder{scroll-margin-top:88px}
 /* alert cards are lens screens on a photo; crop the empty photo under the text (lowest text: detail.jpg, y 463 of 576). Position screens fill the frame, so they keep the full 2:1. */
 .sl .cards img{background:#000;border-color:rgba(0,0,0,.25);aspect-ratio:1152/490;object-fit:cover;object-position:top}
+.sl .cards{isolation:isolate}
+.sl .cards::before{content:"";position:absolute;inset:-12px;z-index:-1;border-radius:24px;background:var(--bg-2,#e9ebee);pointer-events:none}
+@media (max-width:760px){.sl .cards{max-width:340px}.sl .cards::before{inset:-8px -8px 24px;border-radius:20px}}
+@media (prefers-reduced-motion:no-preference){
+.sl.fx .cards.landed .c1{transform:translateY(var(--card-front,0px))}
+.sl.fx .cards.landed .c2{transform:translateY(var(--card-back,0px))}
+}
+@media (min-width:761px) and (prefers-reduced-motion:no-preference){
+.sl.fx .cards.landed img{transition:box-shadow .3s}
+.sl.fx .cards.landed .c1:hover{transform:translateY(calc(var(--card-front,0px) - 6px)) rotate(-.5deg)}
+.sl.fx .cards.landed .c2:hover{transform:translateY(calc(var(--card-back,0px) - 6px)) rotate(-.5deg)}
+}
 /* Voice cards keep the full lens: “Say yes or no” is the last line, and the usual crop would hide it. */
 .sl .position-screens img,.sl .cards.voice img{aspect-ratio:2/1;object-fit:cover}
 @media (max-width:760px){.sl .position-screens img{aspect-ratio:1152/490}}
@@ -389,8 +401,27 @@ var RM=matchMedia("(prefers-reduced-motion: reduce)").matches, $=function(s){ret
 // alert cards: float while visible; on phones, tap or swipe swaps the two cards
 (function(){
   var cards=[].slice.call(document.querySelectorAll(".cards"));
-  if("IntersectionObserver" in window){var io=new IntersectionObserver(function(es){es.forEach(function(e){e.target.classList.toggle("live",e.isIntersecting)})},{rootMargin:"80px 0px"});cards.forEach(function(c){io.observe(c)})}
-  var narrow=matchMedia("(max-width:760px)");
+  var narrow=matchMedia("(max-width:760px)"), reduce=matchMedia("(prefers-reduced-motion: reduce)"), frame=0;
+  function depth(){
+    frame=0;
+    var height=window.innerHeight;
+    var offsets=cards.map(function(c){
+      if(reduce.matches||!height)return 0;
+      var box=c.getBoundingClientRect();
+      if(box.bottom<0||box.top>height)return 0;
+      return Math.max(-1,Math.min(1,(height/2-(box.top+box.height/2))/Math.max(1,(height+box.height)/2)));
+    });
+    cards.forEach(function(c,i){
+      c.style.setProperty("--card-front",(offsets[i]*(narrow.matches?5:12)).toFixed(2)+"px");
+      c.style.setProperty("--card-back",(offsets[i]*(narrow.matches?-3:-8)).toFixed(2)+"px");
+    });
+  }
+  function scheduleDepth(){if(!frame)frame=requestAnimationFrame(depth)}
+  if("IntersectionObserver" in window){var io=new IntersectionObserver(function(es){es.forEach(function(e){e.target.classList.toggle("live",e.isIntersecting)});scheduleDepth()},{rootMargin:"80px 0px"});cards.forEach(function(c){io.observe(c)})}
+  addEventListener("scroll",scheduleDepth,{passive:true});
+  addEventListener("resize",scheduleDepth,{passive:true});
+  if(reduce.addEventListener)reduce.addEventListener("change",scheduleDepth);
+  scheduleDepth();
   cards.filter(function(c){return!c.classList.contains("one")}).forEach(function(c){
     var dots=document.createElement("div");
     function swap(){if(!narrow.matches)return;var s=c.classList.toggle("sw");dots.children[0].classList.toggle("on",!s);dots.children[1].classList.toggle("on",s)}
