@@ -3,6 +3,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { serverAddress } from './src/server-address.ts'
+import { verifyHybridPackInputs } from './verify-hybrid-pack.ts'
 
 // The first origin is the default backend; every origin is allowlisted, so Settings › Connection can switch between them.
 const args = process.argv.slice(2)
@@ -52,6 +53,7 @@ try {
     stdio: 'inherit',
     env: { ...process.env, VITE_TRADE_SHORTCUTS_BACKEND_ORIGIN: origin, VITE_APP_TOKEN: '' },
   })
+  if (hybrid) verifyHybridPackInputs(dist, manifest, origin)
   execFileSync('evenhub', ['pack', manifestPath, dist, '--sdk-ver', manifest.min_sdk_version, '-o', output], { stdio: 'inherit' })
 } finally {
   rmSync(work, { recursive: true, force: true })
