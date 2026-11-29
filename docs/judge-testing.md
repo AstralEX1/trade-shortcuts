@@ -44,9 +44,9 @@ In **Settings → Connection → Server**, leave the default public paper server
 
 To verify the installed app can receive and answer a card, open **Settings → Even G2 → Send test to G2** and tap **OK** on **Connection check** on the lens. The phone should show **Confirmed on G2.** For a shortcut rehearsal, open the near-liquidation **Close position** shortcut, tap its title → **Test alert**, then select **Close 50%** on the G2. The result should say **Test only · nothing was sent** on the lens and in **History**.
 
-## Hybrid Lite Testnet rehearsal
+## Hybrid Lite Testnet rehearsal (private pilot)
 
-Use the separately prepared **Shortcuts Hybrid** package with its approved HTTPS relay. The paper QR and the published legacy Beta above use different servers. Personal testers enter a disposable Testnet API key and secret on the phone. Try Demo guests select **Try Demo** and need no exchange credentials. Installed-device qualification is tracked in the [Hybrid implementation plan](hybrid-lite-plan.md#manual-checklist-for-the-tester).
+Use the separately prepared **Shortcuts Hybrid** package with its approved HTTPS relay. The paper QR and the published legacy Beta above use different servers. Personal testers enter a disposable Testnet API key and secret on the phone. Try Demo guests select **Try Demo** and need no exchange credentials. Installed iOS/Android, physical G2/R1 and authenticated Hybrid exchange execution have not been qualified.
 
 **Operator preparation.** Use the dedicated shared account in the Bybit Testnet UI. Finish the preceding guest's run and check that the last order is resolved before preparing another position. A partial fill with a live remainder or an unknown order blocks the next run. If a submission may have reached Bybit, check its order reference and wait for reconciliation. Do not retry that close or bypass the journal by switching databases.
 
@@ -55,3 +55,41 @@ Prepare one one-way BTCUSDT position on the approved UTA 2.0 cross-margin accoun
 **Judge flow.** On the phone, select **Try Demo**, check the position size, then tap **Review close on G2**. The card starts on **Dismiss**. Swipe to the close action and tap only after checking the side and quantity. Compare the outcome, filled quantity and order reference in phone History and Bybit Testnet. Find the reference under **Order details**. Acknowledged means the exchange received the request. If the result is unknown, leave the position alone and ask the operator to reconcile it.
 
 If the account is flat, read-only or outside the supported size, ask the operator to prepare the account. Use the browser paper walkthrough above if a prepared Testnet position or paired glasses are unavailable.
+
+### Run the Hybrid pilot locally
+
+Use Node.js 22.18+ and run the following in separate terminals:
+
+```sh
+npm ci
+npm run hybrid:server
+```
+
+```sh
+npm run dev -- --mode personal --host 127.0.0.1
+```
+
+Use the local phone page to connect a disposable Bybit Testnet key pair. The Personal secret stays in phone memory; a cold launch may require entering it again. Monitoring pauses without fresh signed account data. The current Hybrid rule/close path supports BTCUSDT, UTA 2.0 cross-margin, one-way positions, full reduce-only close up to 0.01 BTC. Other paper-demo actions are not yet qualified in Hybrid. Never enter Mainnet credentials.
+
+For an approved installed trial, the maintainer must first provide a reachable HTTPS relay and the exact private package:
+
+```sh
+npm run pack -- --hybrid https://your-approved-relay.example /tmp/trade-shortcuts-hybrid.ehpk
+```
+
+The URL is a placeholder; this command alone does not establish a real exchange connection.
+
+The relay is a single private Node process on loopback port 8789 by default. The operator provides the dedicated Testnet Demo credentials and fixed egress IP via protected server environment variables. Keep the SQLite journal and owner databases under `server/data/hybrid-v2/` restricted and backed up together. Do not reuse the public paper API or journal. Terminate TLS at the approved relay; exclude credentials and signatures from logs. Start with `HYBRID_DEMO_TRADING=paused`; this pauses Demo writes, not Personal writes. Never start a second writer for the same account. Resolve uncertain orders before restoring or rolling back a journal.
+
+## Verify the software
+
+```sh
+npm ci
+npm run typecheck
+npm test
+npm run build
+npm run build:site
+npm run pack -- --hybrid https://relay.example.invalid /tmp/trade-shortcuts-hybrid.ehpk
+```
+
+These checks and synthetic fixtures are not proof of installed-device behavior or live Testnet execution.
