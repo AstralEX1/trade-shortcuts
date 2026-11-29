@@ -446,3 +446,29 @@ test('a verified Testnet account cannot switch between shared Demo and Personal 
   assert.equal(journal.bind('guest3', 1, 'testnet:67890', 'demo', 'demo'), false)
   assert.equal(journal.bind('guest3', 1, 'testnet:12345', 'demo', 'demo'), true)
 })
+
+test('legacy overlapping Demo and Personal leases are fenced when opening the journal', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'hybrid-mode-migration-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const dbPath = join(dir, 'sessions.db')
+  const now = 100_000
+  let store = createStore(dbPath, () => now)
+  store.openPersonalJournal()
+  store.close()
+  const raw = new DatabaseSync(dbPath)
+  try {
+    const insert = raw.prepare('INSERT INTO personal_sessions VALUES (?, ?, ?, ?, 1, ?, ?, ?)')
+    insert.run('p1', 'rp1', 'trader', 'personal', now + 100000, 'testnet:12345', 'key1')
+    insert.run('d1', 'rd1', 'guest', 'demo', now + 100000, 'testnet:12345', 'demo')
+  } finally { raw.close() }
+  store = createStore(dbPath, () => now)
+  t.after(() => store.close())
+  const journal = store.openPersonalJournal()
+  assert.equal(journal.session('p1'), null)
+  assert.equal(journal.session('d1'), null)
+  assert.equal(journal.resume('rp1', 'p2', 'rp2'), null)
+  assert.equal(journal.resume('rd1', 'd2', 'rd2'), null)
+  assert.ok(journal.createSession('new', 'rnew', 'next', 'personal'))
+  assert.equal(journal.bind('next', 1, 'testnet:12345', 'key2', 'personal'), false)
+  assert.equal(journal.bind('next', 1, 'testnet:67890', 'key2', 'personal'), true)
+})
