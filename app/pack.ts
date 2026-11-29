@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { serverAddress } from './src/server-address.ts'
 import { verifyHybridPackInputs } from './verify-hybrid-pack.ts'
+import { HOSTED_HYBRID_RELAY } from '../shared/hosted-relay.mjs'
 
 // The first origin is the default backend; every origin is allowlisted, so Settings › Connection can switch between them.
 const args = process.argv.slice(2)
@@ -16,6 +17,7 @@ const output = args.find(a => a.endsWith('.ehpk')) ?? (personal || hybrid || dir
 let origins: string[]
 try {
   origins = args.filter(a => !a.endsWith('.ehpk')).map(serverAddress)
+  if (hybrid && !origins.length) origins = [HOSTED_HYBRID_RELAY]
   if (direct) {
     if (origins.length) throw new Error()
     origins = ['https://api-testnet.bybit.com']
@@ -24,6 +26,7 @@ try {
   if ((personal || hybrid) && (origins.length !== 1 || /(?:^|\.)bybit\.com$/i.test(new URL(origins[0]).hostname))) throw new Error()
 } catch {
   console.error('Usage: npm run pack -- [--personal|--hybrid] https://your-backend.example [output.ehpk]')
+  console.error('       npm run pack -- --hybrid [output.ehpk] (hosted relay)')
   console.error('       npm run pack -- --personal-direct-diagnostic [output.ehpk]')
   process.exit(1)
 }

@@ -11,7 +11,7 @@
 
 Acknowledged is not filled. If the outcome is unknown, do not retry; ask the maintainer to reconcile. If the account is flat or the demo unavailable, ask the maintainer to prepare it. The shared account is operated one guest at a time. Personal Testnet users may instead connect their own disposable Testnet API key; Mainnet is disabled.
 
-**Availability:** the maintainer must provide the current Hybrid Beta invitation and qualify the hosted relay before this path can be used. Physical G2/R1, installed mobile and authenticated Testnet execution are not independently qualified by automated tests. [Even Hub Beta testing](https://hub.evenrealities.com/docs/test/beta-testing).
+**Availability:** the hosted HTTPS relay is `https://hybrid.31-77-204-20.sslip.io`. The maintainer must provide the current Hybrid Beta invitation and qualify the shared Testnet account before this path can be used. Physical G2/R1, installed mobile and authenticated Testnet execution are not independently qualified by automated tests. [Even Hub Beta testing](https://hub.evenrealities.com/docs/test/beta-testing).
 
 ## Try in browser
 
@@ -23,10 +23,10 @@ With Node.js 22.18+ installed, clone the repository and launch Hybrid Testnet:
 
 ```sh
 git clone --depth 1 https://github.com/AstralEX1/trade-shortcuts.git && cd trade-shortcuts
-npm run demo -- --hybrid https://your-approved-relay.example
+npm run demo
 ```
 
-Replace the placeholder with the maintainer's approved HTTPS relay. For a local relay use `npm run demo` (Try Demo requires protected operator Testnet credentials in the local server environment). In the simulator **Browser** window choose **Connect Bybit Testnet** with a disposable Testnet API key and secret, or **Try Demo** for the shared server account. No Paper mode is selected automatically. The **Glasses Display** first shows connection guidance, then the positions list. Shared Demo positions are read-only except for the existing bounded BTC close review; prepare positions in Bybit Testnet before the trial. No positions are opened automatically.
+The simulator connects to the hosted relay at `https://hybrid.31-77-204-20.sslip.io` by default. For a local relay use `npm run demo -- --local` (Try Demo requires protected operator Testnet credentials in the local server environment). In the simulator **Browser** window choose **Connect Bybit Testnet** with a disposable Testnet API key and secret, or **Try Demo** for the shared server account. No Paper mode is selected automatically. The **Glasses Display** first shows connection guidance, then the positions list. Shared Demo positions are read-only except for the existing bounded BTC close review; prepare positions in Bybit Testnet before the trial. No positions are opened automatically.
 
 If the approved relay or Testnet account is unavailable, use the isolated paper walkthrough rather than the live judge path. For the offline exchange walkthrough, explicitly run `npm run demo -- --paper`. It starts with three simulated positions (BTC, ETH, SOL). Use **Down → Click** on the BTC liquidation alert, and check the result in Glasses Display and phone History. [Even Hub Simulator](https://hub.evenrealities.com/docs/test/simulator)
 
